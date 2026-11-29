@@ -12,6 +12,10 @@ describe("textValues", () => {
   it("leaves code out", () => {
     expect(textValues("`:value{from=a value=b}` と\n```\n:value{from=a value=b}\n```\n")).toEqual([]);
   });
+  it("does not pair a lone backtick with one in a later paragraph", () => {
+    expect(textValues("5` 円\n\n:value{from=t value=n}\n\n`code`")).toEqual([{ spec: { input: "value", from: "t", value: "n" } }]);
+    expect(textValues("`a\n:value{from=t value=n}`")).toEqual([]);
+  });
   it("says why a directive cannot be read", () => {
     expect(textValues(":value{value=n}")).toEqual([{ problem: ":value needs from" }]);
     expect(textValues(":value{from=t}")).toEqual([{ problem: ":value needs one of value and sql" }]);
