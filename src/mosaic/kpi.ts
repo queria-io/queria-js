@@ -1,9 +1,9 @@
 // One number of a data shown large, with its change from another number under it: Queria's KPI input
 // ({"input": "kpi", "from", "filterBy", "value", "compare", ...}). The numbers are aggregates over the rows the
 // selection lets through, so a selection in another view changes them.
-import { MosaicClient, type Selection } from "@uwdata/mosaic-core";
-import { Query, type FilterExpr } from "@uwdata/mosaic-sql";
-import { channel } from "../mosaic-map/map.js";
+import { MosaicClient, type Param, type Selection } from "@uwdata/mosaic-core";
+import { first, Query, type ExprNode, type FilterExpr } from "@uwdata/mosaic-sql";
+import { channel, writeParams } from "../mosaic-map/map.js";
 import { esc } from "../render/escape.js";
 
 /** A column, or one aggregate such as {"sum": "population"} or {"sql": "sum(a) / sum(b)"} */
@@ -63,24 +63,39 @@ export const kpiHtml = (current: number | undefined, previous: number | undefine
   return head + big + change;
 };
 
+type Params = ReadonlyMap<string, Param<unknown> | Selection>;
+
+/**
+ * The query of a KPI: the value and the number compared with, as one row. Params named in {"sql": ...} are written in
+ * by `params`. A column next to an aggregate reads its first value, as SQL cannot select both without grouping.
+ */
+export const kpiQuery = (options: KpiOptions, filter: FilterExpr | null, params: (sql: string) => string = (s) => s): Query => {
+  const { from, value, compare } = options;
+  const v = channel(value, params);
+  if (!v) throw new Error('A "kpi" input needs "value"');
+  const c = channel(compare, params);
+  const grouped = v.aggregate || c?.aggregate === true;
+  const expr = (ch: { expr: ExprNode; aggregate: boolean }): ExprNode => (grouped && !ch.aggregate ? first(ch.expr) : ch.expr);
+  return Query.from(from)
+    .select({ value: expr(v), ...(c && { compare: expr(c) }) })
+    .where(filter ?? [])
+    .limit(1);
+};
+
 class KpiClient extends MosaicClient {
   readonly element = Object.assign(document.createElement("div"), { className: "queria-kpi-value" });
+  private watched = new Set<Param<unknown>>();
 
   constructor(
     readonly options: KpiOptions,
     readonly lang: string,
+    readonly params: Params,
   ) {
     super(options.filterBy);
   }
 
   query(filter: FilterExpr | null = []): Query {
-    const { from, value, compare } = this.options;
-    const v = channel(value, (s) => s);
-    const c = channel(compare, (s) => s);
-    return Query.from(from)
-      .select({ ...(v && { value: v.expr }), ...(c && { compare: c.expr }) })
-      .where(filter ?? [])
-      .limit(1);
+    return kpiQuery(this.options, filter, (sql) => writeParams(sql, this.params, this.watched, () => this.requestUpdate()));
   }
 
   queryResult(data: unknown): this {
@@ -88,11 +103,21 @@ class KpiClient extends MosaicClient {
     this.element.innerHTML = kpiHtml(num(row?.value), num(row?.compare), this.options, this.lang);
     return this;
   }
+
+  queryError(error: unknown): this {
+    // A number of an earlier selection is not left on view.
+    console.error(error);
+    this.element.innerHTML = kpiHtml(undefined, undefined, this.options, this.lang);
+    return this;
+  }
 }
 
-/** The element of a KPI input. Numbers are written in `locale`, or Japanese by default. */
-export const queriaKpi = (coordinator: { connect(c: MosaicClient): unknown }, options: KpiOptions, locale = "ja"): HTMLElement => {
-  const client = new KpiClient(options, locale);
+/**
+ * The element of a KPI input. Numbers are written in `locale`, or Japanese by default. `params` are the document's
+ * Params and Selections by name, written in where {"sql": ...} names them.
+ */
+export const queriaKpi = (coordinator: { connect(c: MosaicClient): unknown }, options: KpiOptions, locale = "ja", params: Params = new Map()): HTMLElement => {
+  const client = new KpiClient(options, locale, params);
   coordinator.connect(client);
   return client.element;
 };

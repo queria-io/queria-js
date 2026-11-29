@@ -112,7 +112,7 @@ A `kpi` input in a document shows one number large, with its change from another
 { "input": "kpi", "from": "pop", "filterBy": "$filter", "value": { "sum": "population" }, "compare": { "sum": "population_prev" }, "label": "人口", "unit": "人" }
 ```
 
-`value` and `compare` are aggregates over the rows the selection lets through, as `fill` on a map (`{"sum": "col"}`, `{"count": null}`, `{"sql": "sum(a) / sum(b)"}`), or a column of a data with one row. The change is written as "前年比 +0.9% (+1.3万人)". Numbers from 10,000 are written with 万 and 億 on Japanese pages and K, M, B elsewhere; `"compact": false` writes them in full. With `"unit": "%"`, the change is in points. `compareLabel` replaces "前年比".
+`value` and `compare` are aggregates over the rows the selection lets through, as `fill` on a map (`{"sum": "col"}`, `{"count": null}`, `{"sql": "sum(a) / sum(b)"}`), or a column of data with one row. The change is written as "前年比 +0.9% (+1.3万人)". Numbers from 10,000 are written with 万 and 億 on Japanese pages and K, M, B elsewhere; `"compact": false` writes them in full. With `"unit": "%"`, the change is in points. `compareLabel` replaces "前年比".
 
 ## Maps of your own
 

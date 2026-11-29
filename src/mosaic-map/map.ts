@@ -121,6 +121,26 @@ const SCALES = { linear: "linear", log: "log", categorical: "category", divergin
 
 const PARAM = /\$([A-Za-z_][A-Za-z0-9_]*)/g;
 
+/**
+ * The SQL with the Params it names ("$name") written in as literals. The first time a Param is written, a change of
+ * its value calls `changed`, so the client queries again.
+ */
+export const writeParams = (
+  sql: string,
+  params: ReadonlyMap<string, Param<unknown> | Selection>,
+  watched: Set<Param<unknown>>,
+  changed: () => void,
+): string =>
+  sql.replace(PARAM, (all, name: string) => {
+    const p = params.get(name);
+    if (!p || !isParam(p) || isSelection(p)) return all;
+    if (!watched.has(p)) {
+      watched.add(p);
+      p.addEventListener("value", changed);
+    }
+    return sqlValue(p.value);
+  });
+
 /** Find a Param or Selection by "$name", creating it when the document does not declare it. */
 const resolve = <T extends Param<unknown> | Selection>(ctx: MapContext, ref: string | T | undefined, make: () => T): T | undefined => {
   if (ref === undefined) return undefined;
@@ -242,16 +262,7 @@ class LayerClient extends MosaicClient {
   }
 
   /** The SQL with the Params it names written in. A change of one of them queries again. */
-  private params = (sql: string): string =>
-    sql.replace(PARAM, (all, name: string) => {
-      const p = this.view.ctx.params.get(name);
-      if (!p || !isParam(p) || isSelection(p)) return all;
-      if (!this.watched.has(p)) {
-        this.watched.add(p);
-        p.addEventListener("value", () => this.requestUpdate());
-      }
-      return sqlValue(p.value);
-    });
+  private params = (sql: string): string => writeParams(sql, this.view.ctx.params, this.watched, () => this.requestUpdate());
 
   /** The grid and the dots with a minZoom query the rows in view, again whenever the map moves. */
   get inView(): boolean {
