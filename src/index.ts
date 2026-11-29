@@ -13,3 +13,4 @@ export {
 } from "./client.js";
 export { lit } from "./sql.js";
 export * from "./render/index.js";
+export * from "./mosaic/index.js";

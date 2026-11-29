@@ -1,0 +1,149 @@
+// Queria's look for Mosaic specs, laid over the spec before Mosaic reads it: gray marks, the Queria purple for what
+// is highlighted, the page's font, and number formats by name. It changes no value the spec sets itself.
+import { TONES, type Tone } from "../render/chart.js";
+
+type Spec = Record<string, unknown>;
+
+/**
+ * Number formats a spec names in place of a function, such as "xTickFormat": "ja-compact". JSON cannot hold a
+ * function, so the name stands for one.
+ * - ja-compact: 1.3万, 2.5億 (Japanese short scale), numbers under 10,000 in full
+ * - compact: the page's language, as 13K and 2.5B in English
+ * - percent: 0.125 as 12.5%
+ */
+export const FORMATS = ["ja-compact", "compact", "percent"] as const;
+export type FormatName = (typeof FORMATS)[number];
+
+/** The function a format name stands for. Values that are not numbers are written as they are. */
+export const formatOf = (name: FormatName, locale?: string): ((v: unknown) => string) => {
+  const nf =
+    name === "percent"
+      ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 })
+      : new Intl.NumberFormat(name === "ja-compact" ? "ja-JP" : locale, { notation: "compact", maximumSignificantDigits: 3 });
+  const full = new Intl.NumberFormat(name === "ja-compact" ? "ja-JP" : locale, { maximumFractionDigits: 2, useGrouping: false });
+  return (v) => {
+    if (typeof v !== "number" && typeof v !== "bigint") return v === null || v === undefined ? "" : String(v);
+    const n = Number(v);
+    // Years and other numbers under 10,000 stay as written.
+    return name !== "percent" && Math.abs(n) < 10000 ? full.format(n) : nf.format(n);
+  };
+};
+
+const isFormat = (v: unknown): v is FormatName => typeof v === "string" && (FORMATS as readonly string[]).includes(v);
+
+/** Plot attributes and mark options that take a format. */
+const FORMAT_KEY = /(TickFormat|^tickFormat|^format)$/;
+
+/** Marks drawn with lines: their color is the stroke. */
+const STROKED = new Set([
+  "line", "lineX", "lineY", "ruleX", "ruleY", "tickX", "tickY", "link", "arrow", "vector", "vectorX", "vectorY", "spike",
+  "regressionY", "contour", "delaunayLink", "delaunayMesh", "hull", "voronoiMesh", "densityX", "densityY",
+]);
+/** Marks the look leaves as Plot draws them. */
+const KEEP = /^(axis|grid|frame|graticule|sphere|image|geo$)/;
+
+const isObject = (v: unknown): v is Spec => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export type LookOptions = { tone?: Tone; font?: string; locale?: string };
+
+/** Formats named in the values of an object, replaced by their functions. */
+const withFormats = (o: Spec, locale?: string): Spec =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [k, FORMAT_KEY.test(k) && isFormat(v) ? formatOf(v, locale) : v]));
+
+/** A plot's marks and interactors in Queria's look. */
+const lookOfPlot = (entries: unknown[], { tone = "light", locale }: LookOptions): unknown[] => {
+  const { fg, base, accent } = TONES[tone];
+  // A mark with a highlight after it is purple, and the highlight grays what is not selected.
+  const markBefore = (i: number): number => {
+    for (let j = i - 1; j >= 0; j--) if (isObject(entries[j]) && typeof (entries[j] as Spec).mark === "string") return j;
+    return -1;
+  };
+  const highlighted = new Set(entries.flatMap((e, i) => (isObject(e) && e.select === "highlight" ? [markBefore(i)] : [])));
+  return entries.map((e, i) => {
+    if (!isObject(e)) return e;
+    if (typeof e.mark === "string") {
+      const mark = withFormats(e, locale);
+      if (KEEP.test(e.mark) || "fill" in e || "stroke" in e) return mark;
+      if (e.mark === "text") return { ...mark, fill: fg };
+      const color = highlighted.has(i) ? accent : base;
+      return STROKED.has(e.mark) ? { ...mark, stroke: color } : { ...mark, fill: color };
+    }
+    if (e.select === "highlight") {
+      const own = Object.keys(e).some((k) => k !== "select" && k !== "by");
+      const mark = entries[markBefore(i)];
+      const stroked = isObject(mark) && typeof mark.mark === "string" && STROKED.has(mark.mark);
+      return own ? e : { ...e, [stroked ? "stroke" : "fill"]: base };
+    }
+    return e;
+  });
+};
+
+/**
+ * The spec in Queria's look. Plots get gray marks (purple where a highlight follows), the page's font and muted axes;
+ * formats named by FORMATS become functions; the map component becomes the input Queria draws it with.
+ */
+export const withLook = (spec: Spec, options: LookOptions = {}): Spec => {
+  const { tone = "light", font = "system-ui, sans-serif", locale } = options;
+  if (Array.isArray(spec.plot)) {
+    const style = { fontFamily: font, fontSize: "11px", color: TONES[tone].muted, background: "transparent" };
+    return { ...withFormats(spec, locale), style: isObject(spec.style) ? { ...style, ...spec.style } : (spec.style ?? style), plot: lookOfPlot(spec.plot, options) };
+  }
+  if (Array.isArray(spec.map)) {
+    const { map, ...attributes } = spec;
+    return { input: "queriaMap", entries: map, ...attributes };
+  }
+  for (const key of ["hconcat", "vconcat"] as const)
+    if (Array.isArray(spec[key])) return { ...spec, [key]: (spec[key] as unknown[]).map((s) => (isObject(s) ? withLook(s, options) : s)) };
+  return spec;
+};
+
+/** The data a spec reads with "from", at any depth. */
+export const fromNames = (spec: unknown): Set<string> => {
+  const out = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (isObject(v)) {
+      if (typeof v.from === "string") out.add(v.from);
+      Object.values(v).forEach(walk);
+    }
+  };
+  walk(spec);
+  return out;
+};
+
+/**
+ * The data definitions the specs read, and the ones those read in their SQL, in the order they are defined. Data
+ * that nothing reads (such as SQL that checks a figure in the text) is not made into a table.
+ */
+export const usedData = (data: Readonly<Record<string, Spec>>, specs: readonly unknown[]): Record<string, Spec> => {
+  const names = Object.keys(data);
+  const used = new Set(specs.flatMap((s) => [...fromNames(s)]).filter((n) => n in data));
+  // Data whose SQL names a used data is read by it: add until nothing changes.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const n of [...used]) {
+      const query = typeof data[n].query === "string" ? data[n].query : "";
+      for (const other of names)
+        if (!used.has(other) && new RegExp(`(^|[^A-Za-z0-9_."])${other}($|[^A-Za-z0-9_"])`).test(query)) {
+          used.add(other);
+          grew = true;
+        }
+    }
+  }
+  return Object.fromEntries(names.filter((n) => used.has(n)).map((n) => [n, data[n]]));
+};
+
+/** A short, stable name for a value: the same data gets the same schema, so recorded answers match. */
+export const hashOf = (text: string): string => {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(36).padStart(7, "0") + (h1 >>> 0).toString(36).padStart(7, "0");
+};

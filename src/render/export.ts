@@ -36,14 +36,14 @@ const ems = (text: string): number => [...text].reduce((n, c) => n + ((c.codePoi
 // The same line as under the charts on the page, as plain text.
 const sourcesLine = (datasets: readonly Dataset[]): string => `Source: ${sourcesText(datasets, (_, text) => text)}`;
 
-const sizeOf = (svg: string): [number, number] => {
+export const sizeOf = (svg: string): [number, number] => {
   const root = /<svg[^>]*>/.exec(svg)?.[0] ?? "";
   const n = (k: string): number => Number(new RegExp(`\\s${k}="([\\d.]+)"`).exec(root)?.[1] ?? 0);
   return [n("width"), n("height")];
 };
 
 /** The chart with a line of sources and the logo under it, on the page color. */
-const withFooter = (chart: string, datasets: readonly Dataset[], tone: Tone, font: string): string => {
+export const withFooter = (chart: string, datasets: readonly Dataset[], tone: Tone, font: string): string => {
   const [w, h] = sizeOf(chart);
   const { fg, muted } = TONES[tone];
   const [logoW, logoH] = [Math.round((SIZE + 3) * 4.17), SIZE + 3];
@@ -105,7 +105,11 @@ export const chartPng = async (
   data: Rows | Readonly<Record<string, Rows>>,
   { scale = 2, ...options }: ChartImageOptions & { scale?: number } = {},
 ): Promise<Blob> => {
-  const svg = await chartSvg(spec, data, options);
+  return svgPng(await chartSvg(spec, data, options), scale);
+};
+
+/** An SVG image as a PNG blob, at `scale` times its size. Browsers only. */
+export const svgPng = async (svg: string, scale = 2): Promise<Blob> => {
   const [w, h] = sizeOf(svg);
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -115,7 +119,7 @@ export const chartPng = async (
   if (ctx === null) throw new Error("This browser cannot draw on a canvas");
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The chart could not be made into a PNG"))), "image/png"),
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The image could not be made into a PNG"))), "image/png"),
   );
 };
 

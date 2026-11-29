@@ -1,4 +1,4 @@
-import type { AsyncDuckDB } from "@duckdb/duckdb-wasm";
+import type { AsyncDuckDB, AsyncDuckDBConnection } from "@duckdb/duckdb-wasm";
 import { boot, setAuth, withSpatial } from "./boot.js";
 import { datasetsIn, lit } from "./sql.js";
 import { fetchFrom, loadFailureHint } from "./fetch.js";
@@ -39,6 +39,13 @@ export type Connection = {
   /** Run SQL and return rows as plain objects. Datasets the SQL references are attached on first use. */
   sql: <T = Record<string, unknown>>(sql: string) => Promise<T[]>;
   /**
+   * Run SQL and return the result as Arrow IPC stream bytes, with its column types kept (also for no rows). With
+   * `schema`, tables the SQL creates without a schema go to that schema of the in-memory database, which is created
+   * when missing, and names without a schema are looked up there first: pages with several documents keep their
+   * tables apart. This is what Mosaic's Connector returns.
+   */
+  arrow: (sql: string, options?: { schema?: string }) => Promise<Uint8Array>;
+  /**
    * The declared datasets the SQL references, for showing their sources and licenses.
    * Without SQL (rows computed elsewhere), every declared dataset.
    */
@@ -52,7 +59,7 @@ export type Connection = {
 
 const API = "https://api.queria.io";
 // Must match the @duckdb/duckdb-wasm version in package.json "dependencies".
-const WASM = "https://assets.queria.io/duckdb-wasm/1.33.1-dev57.0";
+const WASM = "https://assets.queria.io/duckdb-wasm/1.33.1-dev114.0";
 
 const ALIAS = /^[a-z_][a-z0-9_]*$/;
 const QUALIFIED = /^[a-z0-9_-]+\/[a-z_][a-z0-9_]*$/i;
@@ -176,6 +183,21 @@ const attach = async (db: AsyncDuckDB, alias: string, d: Dataset, token: string 
   attaching.set(db, done.catch(() => undefined));
   await done;
 };
+
+const SCHEMA = /^[a-z_][a-z0-9_]*$/;
+
+/** Create the schema of the in-memory database if missing and make it the connection's default. */
+export const useSchemaSql = (schema: string): string => {
+  if (!SCHEMA.test(schema)) throw new Error(`"${schema}" cannot be used as a schema name`);
+  return `CREATE SCHEMA IF NOT EXISTS memory.${schema}; USE memory.${schema}`;
+};
+
+/**
+ * The result as Arrow IPC bytes, straight from DuckDB. AsyncDuckDBConnection.query would decode them into a table
+ * that has to be encoded again.
+ */
+const arrowIpc = (conn: AsyncDuckDBConnection, sql: string): Promise<Uint8Array> =>
+  conn.useUnsafe((bindings, id) => bindings.runQuery(id, sql));
 
 /** Arrow's type id of DECIMAL. */
 const DECIMAL = 7;
@@ -308,7 +330,8 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
     await done;
   };
 
-  const sql = async <T,>(query: string): Promise<T[]> => {
+  /** Start DuckDB, attach the datasets the SQL reads, and run fn on a connection. Errors get hints of what to try. */
+  const run = async <T,>(query: string, fn: (conn: AsyncDuckDBConnection) => Promise<T>, schema?: string): Promise<T> => {
     const eng = engine(wasmUrl);
     const aliasesUsed = used(query);
     // Look up the datasets while DuckDB starts. The token function is called once per query.
@@ -317,16 +340,17 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
     // Data files are read by the DuckDB worker, so hand it the token and the hosts it may go to.
     if (t !== null) setAuth(db, t, [...new Set(ds.map((d) => new URL(d.catalog_url).origin))]);
     await Promise.all(aliasesUsed.map((a) => ensure(eng, db, a, t)));
-    const run = async (): Promise<T[]> => {
+    const once = async (): Promise<T> => {
       const conn = await db.connect();
       try {
-        return plainRows(await conn.query(query)) as T[];
+        if (schema !== undefined) await conn.query(useSchemaSql(schema));
+        return await fn(conn);
       } finally {
         await conn.close();
       }
     };
     try {
-      return await withSpatial(db, query, run);
+      return await withSpatial(db, query, once);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const next = hints(message, ds, datasetsIn(query).filter((a) => !declared.has(a)));
@@ -334,13 +358,17 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
     }
   };
 
+  const sql = <T,>(query: string): Promise<T[]> => run(query, async (conn) => plainRows(await conn.query(query)) as T[]);
+
+  const arrow = (query: string, { schema }: { schema?: string } = {}): Promise<Uint8Array> => run(query, (conn) => arrowIpc(conn, query), schema);
+
   const sources = (query?: string): Promise<Dataset[]> =>
     Promise.all((query === undefined ? [...declared.keys()] : used(query)).map((a) => row(declared.get(a) ?? "")));
 
   const shareUrl = (query: string, spec?: object): Promise<string> =>
     shareLink(sharePayload(query, used(query).map((alias) => ({ alias, qualifiedName: declared.get(alias) ?? "" })), spec));
 
-  return { sql, sources, shareUrl };
+  return { sql, arrow, sources, shareUrl };
 };
 
 /**

@@ -30,8 +30,7 @@ export const authPatch = `(() => {
 `;
 
 export const bundlesAt = (base: string): DuckDBBundles => ({
-  mvp: { mainModule: `${base}/duckdb-mvp.wasm`, mainWorker: `${base}/duckdb-browser-mvp.worker.js` },
-  eh: { mainModule: `${base}/duckdb-eh.wasm`, mainWorker: `${base}/duckdb-browser-eh.worker.js` },
+  base: { mainModule: `${base}/duckdb-base.wasm`, mainWorker: `${base}/duckdb-browser-base.worker.js` },
 });
 
 const workers = new WeakMap<AsyncDuckDB, Worker>();

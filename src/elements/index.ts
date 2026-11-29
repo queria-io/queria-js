@@ -9,6 +9,7 @@ import { esc } from "../render/escape.js";
 import { renderKpi } from "../render/kpi.js";
 import { renderTable } from "../render/table.js";
 import { poweredByHtml } from "../render/poweredBy.js";
+import { renderDoc } from "../mosaic/doc.js";
 
 /** The theme attribute: light, dark, or unset to follow the page's text color. */
 const themeOf = (value: string | null): "light" | "dark" | undefined => (value === "light" || value === "dark" ? value : undefined);
@@ -194,7 +195,62 @@ export class QueriaPoweredBy extends HTMLElement {
   }
 }
 
-const elements = { "queria-chart": QueriaChart, "queria-map": QueriaMap, "queria-table": QueriaTable, "queria-kpi": QueriaKpi, "queria-powered-by": QueriaPoweredBy };
+/**
+ * <queria-doc datasets="queria/reinfolib" doc='{"data": {...}, "params": {...}, "blocks": [...]}'>
+ * Draws a document: its blocks share Mosaic's data and params, so a selection in one filters the others. `src` loads
+ * the document from a URL instead, and `answers` loads recorded answers from a URL, so the first view needs no DuckDB.
+ * The sources of the datasets are shown under it.
+ */
+export class QueriaDoc extends HTMLElement {
+  static observedAttributes = ["datasets", "doc", "src", "answers", "api-url", "theme"];
+  #run = 0;
+  #finalize: (() => void) | null = null;
+
+  connectedCallback() {
+    void this.#draw();
+  }
+
+  attributeChangedCallback() {
+    if (this.isConnected) void this.#draw();
+  }
+
+  disconnectedCallback() {
+    this.#run++;
+    this.#finalize?.();
+    this.#finalize = null;
+  }
+
+  async #draw() {
+    const attr = (name: string) => this.getAttribute(name);
+    const run = ++this.#run;
+    this.#finalize?.();
+    this.#finalize = null;
+    this.innerHTML = note("Loading…");
+    try {
+      const fetchJson = async (url: string) => {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`${url}: ${res.status}`);
+        return res.json();
+      };
+      const [doc, answers] = await Promise.all([
+        attr("src") ? fetchJson(attr("src") ?? "") : JSON.parse(attr("doc") ?? "null"),
+        attr("answers") ? fetchJson(attr("answers") ?? "") : undefined,
+      ]);
+      if (!doc) return;
+      const conn = connect({ datasets: parseDatasets(attr("datasets") ?? ""), apiUrl: attr("api-url") ?? undefined });
+      const sources = await conn.sources();
+      if (run !== this.#run) return;
+      this.innerHTML = `<div></div>${attributionHtml(sources)}`;
+      const drawn = await renderDoc(this.firstElementChild as HTMLElement, doc, { connection: conn, answers, theme: themeOf(attr("theme")) });
+      if (run !== this.#run) return drawn.finalize();
+      this.#finalize = drawn.finalize;
+    } catch (e) {
+      if (run === this.#run) this.innerHTML = note(e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
+const elements = { "queria-doc": QueriaDoc, "queria-chart": QueriaChart, "queria-map": QueriaMap, "queria-table": QueriaTable, "queria-kpi": QueriaKpi, "queria-powered-by": QueriaPoweredBy };
 
 /** Register the custom elements. Safe to call more than once. */
 export const defineElements = (): void =>
@@ -206,6 +262,7 @@ declare global {
     "queria-map": QueriaMap;
     "queria-table": QueriaTable;
     "queria-kpi": QueriaKpi;
+    "queria-doc": QueriaDoc;
     "queria-powered-by": QueriaPoweredBy;
   }
 }
