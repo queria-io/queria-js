@@ -41,7 +41,7 @@ export const specSvg = async (spec: Record<string, unknown>, { width = 552, heig
     if (drawn !== null) {
       const [w, h] = sizeOf(drawn).map((n) => n + PADDING * 2);
       const svg = `<svg xmlns="${SVG_NS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="${BACKGROUND[theme]}"/>${drawn.replace("<svg ", `<svg x="${PADDING}" y="${PADDING}" `)}</svg>`;
-      return sources.length > 0 ? withFooter(svg, sources, theme, font) : svg;
+      return sources.length > 0 ? withFooter(svg, sources, theme, font, options.locale) : svg;
     }
     // The plot's own SVG is the largest; legends are SVGs of their own.
     const svgs = [...el.querySelectorAll("svg")].filter((s) => s.parentElement?.closest("svg") === null);
@@ -52,7 +52,7 @@ export const specSvg = async (spec: Record<string, unknown>, { width = 552, heig
     plot.setAttribute("y", String(PADDING));
     const [w, h] = [Number(plot.getAttribute("width")) + PADDING * 2, Number(plot.getAttribute("height")) + PADDING * 2];
     const svg = `<svg xmlns="${SVG_NS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="${BACKGROUND[theme]}"/>${plot.outerHTML}</svg>`;
-    return sources.length > 0 ? withFooter(svg, sources, theme, font) : svg;
+    return sources.length > 0 ? withFooter(svg, sources, theme, font, options.locale) : svg;
   } finally {
     doc.finalize();
     el.remove();

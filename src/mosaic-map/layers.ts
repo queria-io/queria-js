@@ -211,6 +211,8 @@ export const colorScale = (
   const sorted = (fixedValues.length > 0 && own.length > 0 ? fixedValues : own).sort((a, b) => a - b);
   if (sorted.length === 0) return { colors: rows.map(() => fixed), positions: null, legend: null };
   const [min, max] = [sorted[0], sorted[sorted.length - 1]];
+  // One value tells nothing apart: the rows take the layer's color, without a ramp in the legend.
+  if (min === max) return { colors: rows.map(() => fixed), positions: null, legend: null };
   // A ramp the author picked (a palette) keeps numbers with a sign on that ramp, unless the scale asks for red to blue.
   const ownRamp = ramp !== RAMP && ramp !== LINE_RAMP;
   if (scale === "diverging" || (scale === undefined && !ownRamp && min < 0 && max > 0)) return divergingScale(column, nums, sorted, ends);
