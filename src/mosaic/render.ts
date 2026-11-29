@@ -15,6 +15,7 @@ import type { Tone } from "../render/look.js";
 import { queriaMap, type MapContext, type MapOptions, type SearchFn } from "../mosaic-map/map.js";
 import { queriaTable, type TableOptions } from "./table.js";
 import { queriaKpi, type KpiOptions } from "./kpi.js";
+import { keptSlider } from "./slider.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
@@ -80,6 +81,7 @@ export const drawSpecs = async (
       queriaMap: (o: MapOptions) => queriaMap(coordinator, ctx, o),
       table: (o: TableOptions) => queriaTable(coordinator, o, options.locale),
       kpi: (o: KpiOptions) => queriaKpi(coordinator, o, options.locale, active),
+      slider: (o: Parameters<typeof keptSlider>[1]) => keptSlider(coordinator, o),
     },
   });
   const look = { tone: options.tone, font: options.font, locale: options.locale };
