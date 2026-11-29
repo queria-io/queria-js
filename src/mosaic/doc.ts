@@ -5,6 +5,7 @@ import { fontOf, toneOf, type Tone } from "../render/look.js";
 import { bytesOf, queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
 import type { ComputeData, ComputeFn } from "./compute.js";
 import type { SearchFn } from "../mosaic-map/map.js";
+import type { DocApp } from "./render.js";
 import { fromNames, hashOf, usedData } from "./theme.js";
 
 type Spec = Record<string, unknown>;
@@ -109,8 +110,14 @@ const sized = (spec: Spec, width: number, height: number | null): Spec => {
   return spec;
 };
 
-/** Lay out the blocks: in reading order (flow) or on 12 columns (grid). Tabs show the blocks of one tab at a time. */
-const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
+/** The tab a block is shown in: undefined when the document has no tabs */
+const tabOf = (doc: Doc, block: DocBlock): string | undefined => (doc.tabs?.length ? (block.tab ?? doc.tabs[0].id) : undefined);
+
+/**
+ * Lay out the blocks: in reading order (flow) or on 12 columns (grid). Tabs show the blocks of one tab at a time, and
+ * `onShow` is called when a tab is shown.
+ */
+const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"], onShow: (tab: string) => void) => {
   const grid = doc.layout === "grid";
   const root = div("display:flex;flex-direction:column;gap:16px", `queria-doc queria-doc-${grid ? "grid" : "flow"}`);
   el.replaceChildren(root);
@@ -139,14 +146,14 @@ const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
       const b = Object.assign(document.createElement("button"), { type: "button", textContent: t.title, style: "padding:6px 10px;background:none;border:0;cursor:pointer;color:inherit" });
       b.dataset.tab = t.id;
       b.setAttribute("role", "tab");
-      b.onclick = () => show(t.id);
+      b.onclick = () => (show(t.id), onShow(t.id));
       bar.append(b);
     });
     tabs.forEach((t) => pane(t.id));
     queueMicrotask(() => show(tabs[0].id));
   }
   frames.forEach(({ block, box }) => {
-    const p = pane(tabs.length > 0 ? (block.tab ?? tabs[0].id) : undefined);
+    const p = pane(tabOf(doc, block));
     if (grid && block.place) {
       const { x, y, w, h } = block.place;
       box.style.gridColumn = `${x + 1} / span ${w}`;
@@ -175,14 +182,31 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const tone = options.theme ?? toneOf(style.color);
   const font = fontOf(style.fontFamily) ?? "system-ui, sans-serif";
   const locale = options.locale ?? (el.closest("[lang]")?.getAttribute("lang") || undefined);
-  const frames = layout(el, doc, options.text);
+  const frames = layout(el, doc, options.text, (tab) => showTab(tab));
   const root = el.firstElementChild;
   const specs = frames.filter((f): f is typeof f & { block: { type: "spec"; spec: Spec } } => f.block.type === "spec");
-  // Measured before the first await: the tabs other than the first are hidden after it, and have no width.
-  const targets = specs.map(({ block, body }) => {
+  const target = ({ block, body }: (typeof specs)[number]) => {
     const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
     return { el: body, spec: sized(block.spec, body.clientWidth, height) };
-  });
+  };
+  // A tab's blocks are drawn the first time it is shown: the data only its blocks read are not queried until then.
+  // They are drawn one at a time, so a block shows as soon as the data it reads are made, while slower data are made.
+  const shown = new Set<string | undefined>();
+  // Tabs opened before the app has started are drawn once it has.
+  let start: (app: DocApp) => void = () => undefined;
+  const app = new Promise<DocApp>((resolve) => (start = resolve));
+  let drawing = Promise.resolve();
+  const showTab = (tab: string | undefined): void => {
+    if (shown.has(tab)) return;
+    shown.add(tab);
+    // Measured when shown: the blocks of a hidden tab have no width.
+    const targets = specs.filter((f) => tabOf(doc, f.block) === tab).map(target);
+    drawing = drawing.then(async () => {
+      const a = await app;
+      // A block that cannot be drawn says why in its place, and the others are still drawn.
+      for (const t of targets) await a.draw([t]).catch((e: unknown) => (t.el.textContent = e instanceof Error ? e.message : String(e)));
+    });
+  };
   const data = doc.data ?? {};
   // The params are part of the name: two documents with the same data but other values compute tables of their own.
   const schema = `q_${hashOf(JSON.stringify([usedData(data, specs.map((f) => f.block.spec)), doc.params ?? {}]))}`;
@@ -196,8 +220,8 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const base = replay ?? live ?? noConnector;
   const recorder = options.record ? recordingConnector(base) : undefined;
   const connector = recorder ?? base;
-  const { drawSpecs } = await import("./render.js");
-  const drawn = await drawSpecs(targets, data, doc.params ?? {}, {
+  const { startDoc } = await import("./render.js");
+  const drawn = startDoc(data, doc.params ?? {}, {
     connector,
     schema,
     tone,
@@ -211,9 +235,14 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
       recorder?.stop();
     },
   });
+  start(drawn);
+  showTab(doc.tabs?.length ? doc.tabs[0].id : undefined);
   return {
     params: drawn.params,
-    settled: drawn.settled,
+    settled: async () => {
+      await drawing;
+      await drawn.settled();
+    },
     recorded: async () => ({ versions: await versions(), answers: { ...recorder?.answers } }),
     // Sent past the recorder: a query of the page's own, such as a row count, is not part of the document's record.
     query: async (sql) => {
