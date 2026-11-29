@@ -18,8 +18,9 @@ export type TextValue = { spec: ValueSpec; problem?: undefined } | { spec?: unde
 const DIRECTIVE = /:value(?:\[([^\]\n]*)\])?\{([^}\n]*)\}/g;
 const ATTRIBUTE = /\s*([A-Za-z][\w-]*)=(?:"([^"]*)"|'([^']*)'|([^\s"'}]+))\s*/y;
 const KEYS = new Set(["from", "value", "sql", "filterBy", "unit", "compact"]);
-// Code is written as it is: a directive in it is text.
-const CODE = /(`{3,}|~{3,})[\s\S]*?\1|(`+)[^`]*?\2/g;
+// Code is written as it is: a directive in it is text. A code span ends in its paragraph, as in Markdown: a lone
+// backtick does not pair with one after a blank line.
+const CODE = /(`{3,}|~{3,})[\s\S]*?\1|(`+)(?:[^`\n]|\n(?![ \t]*\n))*?\2/g;
 
 const attributes = (text: string): Record<string, string> | string => {
   const found: Record<string, string> = {};
