@@ -1,7 +1,6 @@
 export { attributionHtml } from "./attribution.js";
 export { toneOf, type Tone, type Rows } from "./look.js";
 export { poweredByHtml } from "./poweredBy.js";
-export { renderKpi, type KpiOptions } from "./kpi.js";
 export {
   addMapLayers,
   areaCode,

@@ -12,3 +12,4 @@ type TableModule = typeof import("./table.js");
 /** The answers to a table input's first queries from rows at hand (see table.ts). Loads Mosaic on first use. */
 export const tableAnswers = async (...args: Parameters<TableModule["tableAnswers"]>): Promise<Answers> =>
   (await import("./table.js")).tableAnswers(...args);
+export type { KpiOptions } from "./kpi.js";

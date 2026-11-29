@@ -1,7 +1,6 @@
 import { connect, parseDatasets } from "../client.js";
 import { attributionHtml } from "../render/attribution.js";
 import { esc } from "../render/escape.js";
-import { renderKpi } from "../render/kpi.js";
 import { poweredByHtml } from "../render/poweredBy.js";
 import { renderDoc } from "../mosaic/doc.js";
 
@@ -11,95 +10,6 @@ const themeOf = (value: string | null): "light" | "dark" | undefined => (value =
 /** A line of text in place of the drawing. Errors keep their line breaks. */
 const note = (text: string): string =>
   `<p class="queria-note" style="margin:0;white-space:pre-wrap;font:13px/1.5 system-ui,sans-serif;color:#737373">${esc(text)}</p>`;
-
-type Draw = (box: HTMLElement, rows: Record<string, unknown>[], attr: (name: string) => string | null) => Promise<{ finalize: () => void }>;
-
-/**
- * An element that runs its `sql` (or reads `rows` as JSON), then draws the rows into `box` and shows the sources of
- * `datasets` under it. `need` is the attribute that says how to draw, if any; nothing is drawn without it.
- */
-const dataElement = (need: string | null, extra: readonly string[], box: string, draw: Draw) =>
-  class extends HTMLElement {
-    static observedAttributes = ["datasets", "sql", "rows", "api-url", ...(need ? [need] : []), ...extra];
-    #run = 0;
-    #pending = false;
-    #finalize: (() => void) | null = null;
-
-    connectedCallback() {
-      this.#schedule();
-    }
-
-    attributeChangedCallback() {
-      if (this.isConnected) this.#schedule();
-    }
-
-    disconnectedCallback() {
-      this.#run++;
-      this.#clear();
-    }
-
-    /** Draw once per task: an upgrade calls attributeChangedCallback for every attribute, then connectedCallback. */
-    #schedule() {
-      if (this.#pending) return;
-      this.#pending = true;
-      queueMicrotask(() => {
-        this.#pending = false;
-        if (this.isConnected) this.#draw();
-      });
-    }
-
-    #clear() {
-      this.#finalize?.();
-      this.#finalize = null;
-    }
-
-    async #draw() {
-      const attr = (name: string) => this.getAttribute(name);
-      const [sql, rows] = [attr("sql"), attr("rows")];
-      if ((need && !attr(need)) || (!rows && !sql)) return;
-      const run = ++this.#run;
-      this.#clear();
-      this.innerHTML = note("Loading…");
-      try {
-        const conn = connect({ datasets: parseDatasets(attr("datasets") ?? ""), apiUrl: attr("api-url") ?? undefined });
-        // With rows, the page ran the SQL itself; show every declared dataset as a source.
-        const [data, sources] = await Promise.all([sql ? conn.sql(sql) : JSON.parse(rows ?? "[]"), conn.sources(sql ?? undefined)]);
-        if (run !== this.#run) return;
-        if (data.length === 0) {
-          this.innerHTML = note("The SQL returned no rows.");
-          return;
-        }
-        const url = sql ? await conn.shareUrl(sql) : null;
-        if (run !== this.#run) return;
-        this.innerHTML = `${box}${attributionHtml(sources, sql && url ? { sql, url } : undefined)}`;
-        const el = this.firstElementChild as HTMLElement;
-        const { finalize } = await draw(el, data, attr);
-        if (run !== this.#run) return finalize();
-        this.#finalize = finalize;
-      } catch (e) {
-        if (run === this.#run) this.innerHTML = note(e instanceof Error ? e.message : String(e));
-      }
-    }
-  };
-
-/**
- * <queria-kpi datasets="queria/e_stat" sql="..." value="population" label="人口" unit="人">
- * Runs the SQL and shows the `value` column of the last row large, with its change from the row before it, followed by
- * the sources. `compare` names a column of the last row to compare with instead; `compare-label` replaces "前年比";
- * `compact="false"` writes the number in full. Instead of sql, `rows` takes the rows as JSON, for pages that run the SQL
- * at build time; declare the datasets the rows came from in `datasets` so their sources are shown. `api-url` replaces
- * the Queria API, for example with a staging host.
- */
-export class QueriaKpi extends dataElement("value", ["compare", "label", "unit", "compare-label", "compact"], "<div></div>", async (box, rows, attr) =>
-  renderKpi(box, rows, {
-    value: attr("value") ?? "",
-    compare: attr("compare") ?? undefined,
-    label: attr("label") ?? undefined,
-    unit: attr("unit") ?? undefined,
-    compareLabel: attr("compare-label") ?? undefined,
-    compact: attr("compact") !== "false",
-  }),
-) {}
 
 /** <queria-powered-by> */
 export class QueriaPoweredBy extends HTMLElement {
@@ -180,7 +90,7 @@ export class QueriaDoc extends HTMLElement {
   }
 }
 
-const elements = { "queria-doc": QueriaDoc, "queria-kpi": QueriaKpi, "queria-powered-by": QueriaPoweredBy };
+const elements = { "queria-doc": QueriaDoc, "queria-powered-by": QueriaPoweredBy };
 
 /** Register the custom elements. Safe to call more than once. */
 export const defineElements = (): void =>
@@ -188,7 +98,6 @@ export const defineElements = (): void =>
 
 declare global {
   interface HTMLElementTagNameMap {
-    "queria-kpi": QueriaKpi;
     "queria-doc": QueriaDoc;
     "queria-powered-by": QueriaPoweredBy;
   }
