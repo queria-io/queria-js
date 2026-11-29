@@ -2,6 +2,9 @@
 // OFFSET) and a click on a header sorts by its column (ORDER BY): both are Mosaic's.
 import type { MosaicClient } from "@uwdata/mosaic-core";
 import { Table } from "@uwdata/mosaic-inputs";
+import { Query } from "@uwdata/mosaic-sql";
+import { bool, dateDay, float64, tableFromArrays, tableToIPC, timestamp, utf8, type DataType } from "@uwdata/flechette";
+import { base64, type Answers } from "./connector.js";
 
 // The last word of a column name that holds codes, IDs or dates written as integers (13101, 202401).
 const CODE_WORDS = new Set(["code", "cd", "id", "no", "year", "yyyy", "month", "ym", "yyyymm", "ymd", "yyyymmdd", "fy", "nendo", "date"]);
@@ -96,6 +99,14 @@ class QueriaTableInput extends Table {
     return super.query(filter);
   }
 
+  // The first rows are fetched without the next batch, so a table answered from a record (tableAnswers) starts no
+  // database until it is scrolled or sorted.
+  override requestData(offset = 0): void {
+    if (offset > 0) return super.requestData(offset);
+    this.offset = 0;
+    this.requestQuery(this.query(this.filterBy?.predicate(this)));
+  }
+
   // A query that fails, such as a sort that a record without a fallback cannot answer, keeps the rows shown and stops
   // loading more on scroll until the rows are asked for again.
   override queryError(error: Parameters<Table["queryError"]>[0]): this {
@@ -129,4 +140,57 @@ export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, 
   element.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
   coordinator.connect(new QueriaTableInput({ ...options, format: formatOf(options.format, locale), element }));
   return element;
+};
+
+// The Arrow type a value of a DuckDB type is sent as. Mosaic reads every number as a JavaScript number and every date
+// as a Date, so these are enough to show the same cells as DuckDB's answer.
+const arrowType = (sqlType: string): DataType =>
+  /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|FLOAT|REAL|DOUBLE|DECIMAL)/.test(sqlType)
+    ? float64()
+    : sqlType === "BOOLEAN"
+      ? bool()
+      : sqlType === "DATE"
+        ? dateDay()
+        : sqlType.startsWith("TIMESTAMP")
+          ? timestamp()
+          : utf8();
+
+const arrowValue = (type: DataType, v: unknown): unknown =>
+  v === null || v === undefined
+    ? null
+    : type.typeId === utf8().typeId
+      ? typeof v === "object" ? JSON.stringify(v) : String(v)
+      : type.typeId === float64().typeId
+        ? Number(v)
+        : type.typeId === dateDay().typeId || type.typeId === timestamp().typeId
+          ? new Date(String(v))
+          : v;
+
+const ipc = (columns: Record<string, unknown[]>, types: Record<string, DataType>): string =>
+  base64(tableToIPC(tableFromArrays(columns, { types }), { format: "stream" }) ?? new Uint8Array());
+
+/**
+ * The answers to the first queries of a table input of `from` with these columns: the type of each column and the
+ * first rows. Rows already at hand (such as a preview of the table) are then shown without a database; with
+ * replayConnector and a fallback, a sort or a scroll past them runs on the fallback. `columns` are DuckDB types.
+ */
+export const tableAnswers = (
+  from: string,
+  columns: readonly { name: string; type: string }[],
+  rows: readonly Record<string, unknown>[],
+  { rowBatch = 100 }: { rowBatch?: number } = {},
+): Answers => {
+  const types = Object.fromEntries(columns.map((c) => [c.name, arrowType(c.type)]));
+  const describe = (c: { name: string; type: string }) => [
+    // The query Mosaic sends for the type of one column (queryFieldInfo)
+    String(Query.describe(Query.from({ source: from }).select({ column: c.name }, {}).groupby([]))),
+    ipc({ column_name: [c.name], column_type: [c.type], null: ["YES"] }, { column_name: utf8(), column_type: utf8(), null: utf8() }),
+  ];
+  const first = rows.slice(0, rowBatch);
+  const select = Query.from(from).select(columns.map((c) => c.name)).where([]).orderby([]).limit(rowBatch).offset(0);
+  const data = ipc(
+    Object.fromEntries(columns.map((c) => [c.name, first.map((r) => arrowValue(types[c.name], r[c.name]))])),
+    types,
+  );
+  return Object.fromEntries([...columns.map(describe), [String(select), data]]);
 };

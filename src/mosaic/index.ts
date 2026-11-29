@@ -3,3 +3,4 @@ export { renderDoc, renderSpec, ROW_HEIGHT, type Doc, type DocBlock, type Place,
 export { FORMATS, formatOf, type FormatName } from "./theme.js";
 export type { ComputeData, ComputeFn, ComputeTable } from "./compute.js";
 export { specPng, specSvg, type SpecImageOptions } from "./image.js";
+export { tableAnswers } from "./table.js";

@@ -106,3 +106,33 @@ it("keeps its rows and stops loading on scroll when a query fails", () => {
   expect(table.isPending).toBe(false);
   expect(table.loaded).toBe(true);
 });
+
+it("shows the first rows from tableAnswers without a database", async () => {
+  const { Coordinator } = await import("@uwdata/mosaic-core");
+  const { replayConnector } = await import("./connector.js");
+  const { tableAnswers } = await import("./table.js");
+  const columns = [
+    { name: "lg_code", type: "VARCHAR" },
+    { name: "population", type: "BIGINT" },
+    { name: "day", type: "DATE" },
+  ];
+  const rows = [
+    { lg_code: "13101", population: 66000, day: "2024-01-31" },
+    { lg_code: "13102", population: null, day: null },
+  ];
+  const answers = tableAnswers("db.main.t", columns, rows);
+  const missed: string[] = [];
+  const connector = replayConnector(answers, {
+    fallback: { query: async ({ sql }: { sql: string }) => (missed.push(sql), Promise.reject(new Error(sql))) } as never,
+  });
+  const coordinator = new Coordinator(connector, { logger: null });
+  const el = queriaTable(coordinator, { from: "db.main.t", columns: columns.map((c) => c.name) });
+  for (let i = 0; i < 50 && el.querySelectorAll("tbody tr").length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(missed).toEqual([]);
+  // jsdom keeps innerText, which Mosaic sets for plain text, apart from the cell's text
+  const cells = [...el.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent || td.innerText));
+  expect(cells).toEqual([
+    ["13101", (66000).toLocaleString(), "2024-01-31"],
+    ["13102", "", ""],
+  ]);
+});
