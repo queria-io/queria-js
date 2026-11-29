@@ -130,13 +130,17 @@ export const outsideDataPathSql = (name: string): string => {
   );
 };
 
+/** A dataset ready to attach: each entry of its plan with the bytes of its catalog. */
+type Prepared = { a: Awaited<ReturnType<typeof planAttach>>[number]; bytes: Uint8Array }[];
+
 /**
- * Attach a dataset, and before it the datasets its views read, at the versions its tables.json pins
- * (@queria-io/fdl-js/duckdb). Each catalog is fetched in a single GET: letting DuckDB read it by range
- * costs hundreds of 16 KiB round trips for large catalogs. Data files are still read by range.
- * The token goes only to the dataset's own host.
+ * Read what attaching a dataset needs, without DuckDB: the plan (the dataset, and before it the datasets its
+ * views read, at the versions its tables.json pins; @queria-io/fdl-js/duckdb) and every catalog in it. Each
+ * catalog is fetched in a single GET: letting DuckDB read it by range costs hundreds of 16 KiB round trips for
+ * large catalogs. Data files are still read by range. The token goes only to the dataset's own host.
+ * This needs no DuckDB, so it runs while DuckDB starts, for every dataset side by side.
  */
-const attach = async (db: AsyncDuckDB, alias: string, d: Dataset, token: string | null): Promise<void> => {
+const prepare = async (alias: string, d: Dataset, token: string | null): Promise<Prepared> => {
   const root = rootOf(d.catalog_url);
   const host = new URL(root).origin;
   const auth = (url: string): Record<string, string> =>
@@ -145,12 +149,26 @@ const attach = async (db: AsyncDuckDB, alias: string, d: Dataset, token: string 
   const plan = await planAttach((url) => httpStore(url, { headers: auth(url) }), {
     [alias]: { url: root, ...(version !== undefined && { version }) },
   });
+  return Promise.all(
+    plan.map(async (a) => {
+      const res = await fetchFrom(a.metadata, { headers: auth(a.metadata) });
+      if (!res.ok) throw new Error(`${a.metadata}: ${res.status}`);
+      const buffer = await res.arrayBuffer();
+      const sha256 = a.sha256 === undefined ? null : await sha256Of(buffer);
+      if (sha256 !== null && sha256 !== a.sha256) throw new Error(`${a.metadata}: sha256 is not the one its version.json records`);
+      return { a, bytes: new Uint8Array(buffer) };
+    }),
+  );
+};
+
+/** Attach a prepared dataset, and before it the datasets its views read, skipping the ones already attached. */
+const attach = async (db: AsyncDuckDB, alias: string, prepared: Prepared): Promise<void> => {
   const run = async (): Promise<void> => {
     const conn = await db.connect();
     const versions = attachedAt.get(db) ?? new Map<string, string>();
     attachedAt.set(db, versions);
     try {
-      for (const a of plan) {
+      for (const { a, bytes } of prepared) {
         const found = await conn.query(`SELECT 1 FROM duckdb_databases() WHERE database_name = ${lit(a.name)}`);
         if (found.numRows > 0) {
           const held = versions.get(a.name);
@@ -158,14 +176,9 @@ const attach = async (db: AsyncDuckDB, alias: string, d: Dataset, token: string 
             throw new Error(`${a.name} is attached at ${held}, and ${alias} reads it at ${a.version}`);
           continue;
         }
-        const res = await fetchFrom(a.metadata, { headers: auth(a.metadata) });
-        if (!res.ok) throw new Error(`${a.metadata}: ${res.status}`);
-        const buffer = await res.arrayBuffer();
-        const sha256 = a.sha256 === undefined ? null : await sha256Of(buffer);
-        if (sha256 !== null && sha256 !== a.sha256) throw new Error(`${a.metadata}: sha256 is not the one its version.json records`);
         // One file per name: one dataset can be attached under two names, and DuckDB refuses to attach one path twice.
         const file = `${a.name}.duckdb`;
-        await db.registerFileBuffer(file, new Uint8Array(buffer));
+        await db.registerFileBuffer(file, bytes);
         await conn.query(attachSql({ ...a, metadata: file }));
         // Checked before any query reads its data
         const outside = Number((await conn.query(outsideDataPathSql(a.name))).toArray()[0]?.n ?? 0);
@@ -280,18 +293,33 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
     return p;
   };
 
+  const prepared = new Map<string, Promise<Prepared>>();
+  /** What attaching the alias needs, read once (prepare). A failure is read again by the next query. */
+  const prepareOnce = (alias: string, token: Promise<string | null>): Promise<Prepared> => {
+    const found = prepared.get(alias);
+    if (found) return found;
+    const p = Promise.all([row(declared.get(alias) ?? "", token), token])
+      .then(([d, t]) => prepare(alias, d, t))
+      .catch((e: unknown) => {
+        if (prepared.get(alias) === p) prepared.delete(alias);
+        throw e;
+      });
+    prepared.set(alias, p);
+    return p;
+  };
+
   /** Declared aliases the SQL references. Other three-part names are left to DuckDB (alias.column.field). */
   const used = (sql: string): string[] => datasetsIn(sql).filter((a) => declared.has(a));
 
-  const ensure = async (e: Engine, db: AsyncDuckDB, alias: string, t: string | null): Promise<void> => {
+  const ensure = async (e: Engine, db: AsyncDuckDB, alias: string, token: Promise<string | null>): Promise<void> => {
     const qualified = declared.get(alias) ?? "";
     const prev = e.attached.get(alias);
     if (prev && prev.qualified !== qualified)
       throw new Error(`Alias ${alias} is already used for ${prev.qualified} on this page. Declare ${qualified} with another alias`);
     const done =
       prev?.done ??
-      row(qualified, Promise.resolve(t))
-        .then((d) => attach(db, alias, d, t))
+      prepareOnce(alias, token)
+        .then((p) => attach(db, alias, p))
         .catch((err: unknown) => {
           e.attached.delete(alias);
           throw err;
@@ -306,10 +334,14 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
     const aliasesUsed = used(query);
     // Look up the datasets while DuckDB starts. The token function is called once per query.
     const token = auth();
+    // Read what attaching needs for every declared dataset, not only the ones this SQL reads: a page's later
+    // queries read the others, and reading them now overlaps with DuckDB starting and with this query.
+    // A failure here is reported by the query that reads that dataset.
+    for (const a of declared.keys()) prepareOnce(a, token).catch(() => undefined);
     const [db, t, ds] = await Promise.all([eng.db(), token, Promise.all(aliasesUsed.map((a) => row(declared.get(a) ?? "", token)))]);
     // Data files are read by the DuckDB worker, so hand it the token and the hosts it may go to.
     if (t !== null) setAuth(db, t, [...new Set(ds.map((d) => new URL(d.catalog_url).origin))]);
-    await Promise.all(aliasesUsed.map((a) => ensure(eng, db, a, t)));
+    await Promise.all(aliasesUsed.map((a) => ensure(eng, db, a, token)));
     const once = async (): Promise<T> => {
       const conn = await db.connect();
       try {
