@@ -504,6 +504,13 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
     });
   }
   let selected: string | null = null;
+  // Selection.reset() clears what was clicked, such as when a page closes what it showed for it.
+  const source = {
+    reset: () => {
+      selected = null;
+      if (m.mark === "area") map.setFilter(outline, ["==", ["get", "code"], ""]);
+    },
+  };
   // A "geo" mark draws lines and arrowheads in layers of their own: a click on them selects the row too.
   const featureAt = (point: { x: number; y: number }) => {
     const layers = [client.id, `${client.id}-line`, `${client.id}-head`, `${client.id}-point`].filter((id) => map.getLayer(id));
@@ -519,7 +526,7 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
       const tile = f ? String(f.properties.code) : null;
       selected = tile === null || tile === selected ? null : tile;
       map.setFilter(outline, ["==", ["get", "code"], selected ?? ""]);
-      selection.update(clausePoint(m.code as string, selected === null ? undefined : client.byTile.get(selected), { source: client }));
+      selection.update(clausePoint(m.code as string, selected === null ? undefined : client.byTile.get(selected), { source }));
       return;
     }
     // The rendered feature's coordinates are rounded to the tile: the row's own values are what the SQL compares.
@@ -528,7 +535,7 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
     const values = columns ? (row ? columns.map((c) => row[c]) : client.pickValues(e.point, columns)) : (client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null));
     const key = values ? JSON.stringify(values) : null;
     selected = key === null || key === selected ? null : key;
-    selection.update(clausePoints(fields, selected === null || values === null ? null : [values], { source: client }));
+    selection.update(clausePoints(fields, selected === null || values === null ? null : [values], { source }));
   });
 };
 
