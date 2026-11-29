@@ -1,5 +1,4 @@
-import type { CircleLayerSpecification, ExpressionSpecification, FilterSpecification, LayerSpecification, Map as MapLibreMap, MapLayerMouseEvent, PointLike, StyleSpecification } from "maplibre-gl";
-import { toneOf } from "./tone.js";
+import type { CircleLayerSpecification, ExpressionSpecification, FilterSpecification, LayerSpecification, Map as MapLibreMap, MapLayerMouseEvent, PointLike } from "maplibre-gl";
 import { fetchFrom } from "./fetch.js";
 
 /** Rows as objects */
@@ -485,14 +484,6 @@ export const areaRows = (
 export const legendOf = (layer: MapLayer, rows: Rows, index: Record<string, Bbox> | null, context: LayerContext = {}): Legend | null =>
   layerColors(layer, rows, { ...context, bbox: index }).legend;
 
-/**
- * Thrown by renderMap when there are rows but none of them can be put on the map, such as area codes that
- * match no boundary or rows without a position. The message names the columns, so the SQL can be fixed.
- */
-export class MapPlacementError extends Error {
-  override name = "MapPlacementError";
-}
-
 const union = (boxes: Bbox[]): Bbox | null =>
   boxes.length === 0
     ? null
@@ -612,7 +603,7 @@ const HEAD: FilterSpecification = ["all", ["==", "$type", "Polygon"], ["has", "h
 
 /**
  * Add rows to a MapLibre map whose style has loaded, such as a map with layers of its own. Each entry becomes one
- * layer, colored and shown on hover like renderMap's; areas go under lines and lines under points. Areas need the
+ * layer, colored by its values and shown on hover; areas go under lines and lines under points. Areas need the
  * boundary sources of Queria's style (`queria-<level>`). Returns what the legend shows for each layer, the bounds
  * of all the rows, and a function that removes the layers. The legend is not drawn: pass the layers to
  * legendElement.
@@ -760,128 +751,6 @@ export const addMapLayers = async (
       });
       [...added].reverse().forEach((id) => map.getLayer(id) && map.removeLayer(id));
       sources.forEach((id) => map.getSource(id) && map.removeSource(id));
-    },
-  };
-};
-
-export type MapRenderOptions = {
-  /** A MapLibre style or its URL. By default Queria's style, which has the boundary tiles. */
-  style?: StyleSpecification | string;
-  /** Queria's light or dark style. By default, dark when the element's text color is light. */
-  theme?: keyof typeof MAP_STYLES;
-  /**
-   * Zoom with Ctrl (⌘ on a Mac) and the wheel, and pan with two fingers, so that the page scrolls past the map.
-   * Off by default.
-   */
-  cooperativeGestures?: boolean;
-  /** The language of numbers on the legend and on hover. By default the page's `lang`. */
-  locale?: string;
-};
-
-/** How long the attribution shows in full, counted from the map's load, before folding into its button. */
-const ATTRIBUTION_SHOWN_MS = 5000;
-
-/**
- * Fold the compact attribution once, ATTRIBUTION_SHOWN_MS after the map loads or on the first move or click,
- * whichever comes first. The countdown starts at load, when the sources have brought their attribution.
- */
-const foldAttribution = (map: MapLibreMap, el: HTMLElement) => {
-  const control = el.querySelector(".maplibregl-ctrl-attrib.maplibregl-compact");
-  if (!control) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const start = () => {
-    timer = setTimeout(fold, ATTRIBUTION_SHOWN_MS);
-  };
-  // fitBounds and the small-area refit move the camera too. Only a move the user made folds it.
-  const onMove = (e: { originalEvent?: unknown }) => {
-    if (e.originalEvent) fold();
-  };
-  const stop = () => {
-    clearTimeout(timer);
-    map.off("load", start);
-    map.off("movestart", onMove);
-    map.off("click", fold);
-    control.removeEventListener("click", stop);
-  };
-  const fold = () => {
-    stop();
-    control.classList.remove("maplibregl-compact-show");
-  };
-  map.once("load", start);
-  map.on("movestart", onMove);
-  map.on("click", fold);
-  // Once the user opens or closes it with its button, it stays as they set it.
-  control.addEventListener("click", stop);
-  map.once("remove", stop);
-};
-
-/**
- * Draw rows on a MapLibre map. maplibre-gl and its stylesheet are loaded on first use.
- * The map is fitted to the rows. It returns once the rows are added, before the base map's tiles have loaded.
- * Sources and licenses are not drawn here; the elements and React components add them.
- * Throws a MapPlacementError when there are rows but none can be placed.
- */
-export const renderMap = async (
-  el: HTMLElement,
-  layer: MapLayer,
-  rows: Rows,
-  { style, theme, cooperativeGestures = false, locale = el.closest("[lang]")?.getAttribute("lang") || undefined }: MapRenderOptions = {},
-): Promise<{ map: MapLibreMap; finalize: () => void }> => {
-  const maplibregl = await loadMaplibre();
-  linkCss(maplibregl.getVersion());
-  const tone = theme ?? toneOf(getComputedStyle(el).color);
-  // MapLibre's default attribution is compact, with the MapLibre link. It shows in full first, then folds into
-  // its (i) button after ATTRIBUTION_SHOWN_MS or once the map is moved or clicked, as the OpenStreetMap
-  // attribution guidelines allow. The button opens it again at any time.
-  const map = new maplibregl.Map({ container: el, style: style ?? MAP_STYLES[tone], center: [137, 37], zoom: 4, cooperativeGestures });
-  foldAttribution(map, el);
-  let added: AddedMapLayer | undefined;
-  try {
-    // An error before the style loads stops the map. Later errors, such as a tile or a sprite that fails to
-    // load, leave it drawing, and MapLibre logs them once no listener is left.
-    await new Promise<void>((resolve, reject) => {
-      const fail = (e: { error: Error }) => reject(e.error);
-      map.on("error", fail);
-      map.once("style.load", () => {
-        map.off("error", fail);
-        resolve();
-      });
-    });
-    const { layers, bounds } = await addMapLayers(map, [{ layer, rows, id: ROWS_LAYER }], { locale });
-    added = layers[0];
-    if (added.error) throw new MapPlacementError(added.error);
-    if (bounds) map.fitBounds(bounds, { padding: 24, maxZoom: 14, duration: 0 });
-    // Small areas are fitted to their city first. Once their shapes are drawn, fit the shapes themselves,
-    // or a trade area of a few hundred meters shows as a speck in a whole city.
-    // Skip it when the camera has moved since, by the user or by the caller, so their view is kept. A resize of
-    // the container fires movestart too but keeps the camera, so it is the camera that is compared.
-    if ("area" in layer && layer.area === "small_area") {
-      // A city wider than the view is fitted below the boundary tiles' minzoom, where no shape is drawn.
-      // Zoom in to it at the city's center so the shapes are drawn and can be fitted.
-      const source = map.getLayer(ROWS_LAYER)?.source;
-      const minzoom = source ? map.getSource(source)?.minzoom : undefined;
-      if (minzoom !== undefined && map.getZoom() < minzoom) map.setZoom(minzoom);
-      const camera = () => JSON.stringify([map.getCenter(), map.getZoom(), map.getBearing(), map.getPitch()]);
-      const fitted = camera();
-      map.once("idle", () => {
-        if (camera() !== fitted) return;
-        const box = geometriesBounds(map.queryRenderedFeatures({ layers: [ROWS_LAYER] }).map((f) => f.geometry));
-        // Keep the shapes clear of the attribution at the bottom
-        const attribution = el.querySelector(".maplibregl-ctrl-bottom-right")?.getBoundingClientRect().height ?? 0;
-        if (box) map.fitBounds(box, { padding: { top: 24, left: 24, right: 24, bottom: 24 + attribution }, maxZoom: 15, duration: 0 });
-      });
-    }
-  } catch (e) {
-    map.remove();
-    throw e;
-  }
-  const legendEl = added ? legendElement(added, tone, { locale }) : null;
-  if (legendEl) el.appendChild(legendEl);
-  return {
-    map,
-    finalize: () => {
-      legendEl?.remove();
-      map.remove();
     },
   };
 };

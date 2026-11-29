@@ -53,11 +53,7 @@
     "@uwdata/mosaic-plot": "0.35.1",
     "@uwdata/mosaic-spec": "0.35.1",
     "@uwdata/mosaic-sql": "0.35.1",
-    "@uwdata/vgplot": "0.35.1",
-    "vega": "^6.4.0",
-    "vega-embed": "^7.3.0",
-    "vega-interpreter": "^2.3.2",
-    "vega-lite": "^6.5.0"
+    "@uwdata/vgplot": "0.35.1"
   },
   "peerDependencies": {
     "@deck.gl/core": ">=9",

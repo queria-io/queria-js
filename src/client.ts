@@ -51,10 +51,10 @@ export type Connection = {
    */
   sources: (sql?: string) => Promise<Dataset[]>;
   /**
-   * A queria.io link that opens the SQL (drawn with the Vega-Lite spec, if given) with the datasets it reads, so readers
-   * can rerun and change it. No login is needed to open it.
+   * A queria.io link that opens the SQL with the datasets it reads, so readers can rerun and change it. No login is
+   * needed to open it.
    */
-  shareUrl: (sql: string, spec?: object) => Promise<string>;
+  shareUrl: (sql: string) => Promise<string>;
 };
 
 const API = "https://api.queria.io";
@@ -365,8 +365,8 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
   const sources = (query?: string): Promise<Dataset[]> =>
     Promise.all((query === undefined ? [...declared.keys()] : used(query)).map((a) => row(declared.get(a) ?? "")));
 
-  const shareUrl = (query: string, spec?: object): Promise<string> =>
-    shareLink(sharePayload(query, used(query).map((alias) => ({ alias, qualifiedName: declared.get(alias) ?? "" })), spec));
+  const shareUrl = (query: string): Promise<string> =>
+    shareLink(sharePayload(query, used(query).map((alias) => ({ alias, qualifiedName: declared.get(alias) ?? "" }))));
 
   return { sql, arrow, sources, shareUrl };
 };
