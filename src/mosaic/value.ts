@@ -63,15 +63,15 @@ export const textValues = (markdown: string): TextValue[] =>
   [...markdown.replace(CODE, (code) => " ".repeat(code.length)).matchAll(DIRECTIVE)].map((m) => textValue(m[1], m[2]));
 
 /**
- * The text of a text block with its directives replaced: `slot(i)` gives what the i-th directive becomes. Code is
- * left as it is.
+ * The text of a text block with its directives replaced: `slot(i, raw)` gives what the i-th directive (written as
+ * `raw`) becomes. Code is left as it is.
  */
-export const splitTextValues = <T>(markdown: string, slot: (i: number) => T): (string | T)[] => {
+export const splitTextValues = <T>(markdown: string, slot: (i: number, raw: string) => T): (string | T)[] => {
   const blank = markdown.replace(CODE, (code) => " ".repeat(code.length));
   const parts: (string | T)[] = [];
   let at = 0;
   [...blank.matchAll(DIRECTIVE)].forEach((m, i) => {
-    parts.push(markdown.slice(at, m.index), slot(i));
+    parts.push(markdown.slice(at, m.index), slot(i, m[0]));
     at = m.index + m[0].length;
   });
   return [...parts, markdown.slice(at)].filter((p) => p !== "");

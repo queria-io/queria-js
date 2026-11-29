@@ -23,6 +23,7 @@ describe("textValues", () => {
 describe("splitTextValues", () => {
   it("puts the slots where the directives are, code left as it is", () => {
     expect(splitTextValues("a :value{from=t value=n} b `:value{x}` :value{from=t sql=1}", (i) => i)).toEqual(["a ", 0, " b `:value{x}` ", 1]);
+    expect(splitTextValues(":value[**a**]{from=t value=n}", (_, raw) => raw)).toEqual([":value[**a**]{from=t value=n}"]);
   });
 });
 
