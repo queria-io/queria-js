@@ -150,7 +150,24 @@ it("asks for the next rows on a wheel when the rows do not fill the table", asyn
   const el = queriaTable(new Coordinator(connector, { logger: null }), { from: "t", columns: ["id"], rowBatch: 10 });
   for (let i = 0; i < 50 && el.querySelectorAll("tbody tr").length === 0; i++) await new Promise((r) => setTimeout(r, 10));
   expect(asked).toEqual([]);
-  el.dispatchEvent(new Event("wheel"));
+  el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(asked).toEqual([]);
+  el.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
   for (let i = 0; i < 50 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
   expect(asked.some((sql) => /LIMIT 10 OFFSET 10/.test(sql))).toBe(true);
+});
+
+it("sends the dates and times of tableAnswers as DuckDB gives them, and lists as text", async () => {
+  const { decodeIPC } = await import("@uwdata/mosaic-core");
+  const { tableAnswers } = await import("./table.js");
+  const columns = [
+    { name: "ts", type: "TIMESTAMP" },
+    { name: "day", type: "DATE" },
+    { name: "ids", type: "INTEGER[]" },
+  ];
+  const answers = tableAnswers("t", columns, [{ ts: "2024-01-31 10:00:00", day: Date.UTC(2024, 0, 31), ids: [1, 2] }]);
+  const select = Object.keys(answers).find((sql) => sql.startsWith("SELECT"))!;
+  const [row] = decodeIPC(Uint8Array.from(atob(answers[select]), (c) => c.charCodeAt(0))).toArray();
+  expect(row).toEqual({ ts: new Date("2024-01-31T10:00:00Z"), day: new Date("2024-01-31T00:00:00Z"), ids: "[1,2]" });
 });

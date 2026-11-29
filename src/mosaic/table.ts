@@ -112,17 +112,30 @@ class QueriaTableInput extends Table {
   override update(): this {
     super.update();
     const el = this.element;
+    // One pair of listeners at a time: the ones of an earlier batch go before the next are added.
+    const stop = () => {
+      if (!this.loadMore) return;
+      el.removeEventListener("wheel", this.loadMore);
+      el.removeEventListener("touchmove", this.loadMore);
+      this.loadMore = undefined;
+    };
+    stop();
     if (!this.loaded && el.scrollHeight <= el.clientHeight) {
-      const more = () => {
+      this.loadMore = (event: Event) => {
+        // A wheel up or sideways asks for no more rows
+        if (event instanceof WheelEvent && event.deltaY <= 0) return;
+        stop();
         if (this.loaded || this.isPending) return;
         this.isPending = true;
         this.requestData(this.offset + this.limit);
       };
-      el.addEventListener("wheel", more, { once: true, passive: true });
-      el.addEventListener("touchmove", more, { once: true, passive: true });
+      el.addEventListener("wheel", this.loadMore, { passive: true });
+      el.addEventListener("touchmove", this.loadMore, { passive: true });
     }
     return this;
   }
+
+  private loadMore: ((event: Event) => void) | undefined;
 
   // A query that fails, such as a sort that a record without a fallback cannot answer, keeps the rows shown and stops
   // loading more on scroll until the rows are asked for again.
@@ -161,26 +174,36 @@ export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, 
 
 // The Arrow type a value of a DuckDB type is sent as. Mosaic reads every number as a JavaScript number and every date
 // as a Date, so these are enough to show the same cells as DuckDB's answer.
+// Lists, arrays and structs of these types (INTEGER[], TIMESTAMP[3]) are sent as text, as JSON.
 const arrowType = (sqlType: string): DataType =>
-  /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|FLOAT|REAL|DOUBLE|DECIMAL)/.test(sqlType)
+  /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|FLOAT|REAL|DOUBLE|DECIMAL(\(\d+,\s*\d+\))?)$/.test(sqlType)
     ? float64()
     : sqlType === "BOOLEAN"
       ? bool()
       : sqlType === "DATE"
         ? dateDay()
-        : sqlType.startsWith("TIMESTAMP")
+        : /^TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?$/.test(sqlType)
           ? timestamp()
           : utf8();
+
+// A date or time as DuckDB writes it: a Date, milliseconds since 1970 (as Arrow rows give them), or text. Text with no
+// offset ("2024-01-31 10:00:00") is UTC, as DuckDB's TIMESTAMP has no time zone and Mosaic shows it in UTC.
+const dateValue = (v: unknown): Date => {
+  if (v instanceof Date) return v;
+  if (typeof v === "number" || typeof v === "bigint") return new Date(Number(v));
+  const text = String(v);
+  return new Date(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text.replace(" ", "T")}Z` : text);
+};
 
 const arrowValue = (type: DataType, v: unknown): unknown =>
   v === null || v === undefined
     ? null
     : type.typeId === utf8().typeId
-      ? typeof v === "object" ? JSON.stringify(v) : String(v)
+      ? typeof v === "object" ? JSON.stringify(v, bigintSafe) : String(v)
       : type.typeId === float64().typeId
         ? Number(v)
         : type.typeId === dateDay().typeId || type.typeId === timestamp().typeId
-          ? new Date(String(v))
+          ? dateValue(v)
           : v;
 
 const ipc = (columns: Record<string, unknown[]>, types: Record<string, DataType>): string =>
@@ -190,6 +213,8 @@ const ipc = (columns: Record<string, unknown[]>, types: Record<string, DataType>
  * The answers to the first queries of a table input of `from` with these columns: the type of each column and the
  * first rows. Rows already at hand (such as a preview of the table) are then shown without a database; with
  * replayConnector and a fallback, a sort or a scroll past them runs on the fallback. `columns` are DuckDB types.
+ * Pass at least `rowBatch` rows, or every row of the table: fewer rows read as the whole table, and the table input
+ * then loads no more. The table input needs the same `rowBatch` and its `columns` in the same order.
  */
 export const tableAnswers = (
   from: string,
