@@ -87,6 +87,8 @@ export class DeckPoints {
       const o = new MapboxOverlay({
         interleaved: true,
         layers: [],
+        // deck.gl shares the map's canvas and sets its cursor on every frame: keep the one the map's toggles set.
+        getCursor: () => this.map.getCanvas().style.cursor,
         getTooltip: ({ index, layer }: { index: number; layer?: { id: string } | null }) => {
           const text = index >= 0 && layer ? (tooltips.get(layer.id)?.(index) ?? null) : null;
           return text ? { text } : null;

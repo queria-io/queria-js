@@ -495,6 +495,8 @@ const hovering = new WeakMap<MapLibreMap, Set<string>>();
 /** Toggle the area or point clicked in the selection. The selected area is outlined in purple. */
 const toggle = async (client: LayerClient, selection: Selection, columns?: string[]): Promise<void> => {
   const m = client.mark;
+  // The squares of a grid are counts, not rows: there is no row to select.
+  if (m.mark === "grid") throw new Error('A "toggle" cannot follow a "grid" mark');
   if (m.mark !== "area" && !columns && (!m.lng || !m.lat)) throw new Error(`A "toggle" after a "${m.mark}" mark needs "columns"`);
   const map = await client.view.ready;
   const outline = `${client.id}-selected`;
@@ -526,13 +528,26 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
   // What can be clicked shows the pointer. Each toggle of the map reports its own mark, so one does not clear another's.
   const hovered = hovering.get(map) ?? new Set<string>();
   hovering.set(map, hovered);
+  // Looked up once a frame, however often the mouse moves: picking deck.gl's points reads back from the GPU.
+  let moved: { point: { x: number; y: number }; buttons: number } | null = null;
   map.on("mousemove", (e) => {
-    if (featureAt(e.point) || client.pick(e.point)) hovered.add(client.id);
-    else hovered.delete(client.id);
-    map.getCanvas().style.cursor = hovered.size > 0 ? "pointer" : "";
+    const first = moved === null;
+    moved = { point: e.point, buttons: e.originalEvent.buttons };
+    if (!first) return;
+    requestAnimationFrame(() => {
+      const at = moved;
+      moved = null;
+      if (!at) return;
+      if (featureAt(at.point) || client.pick(at.point)) hovered.add(client.id);
+      else hovered.delete(client.id);
+      // While the map is dragged, MapLibre's own cursor shows.
+      map.getCanvas().style.cursor = hovered.size > 0 && at.buttons === 0 ? "pointer" : "";
+    });
   });
   map.on("click", (e) => {
     const f = featureAt(e.point);
+    // A click that hits nothing of this mark, while it has nothing selected, leaves the selection to the other toggles.
+    if (!f && selected === null && !client.pick(e.point)) return;
     if (m.mark === "area") {
       const tile = f ? String(f.properties.code) : null;
       selected = tile === null || tile === selected ? null : tile;
@@ -720,6 +735,10 @@ export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: Ma
         // Reported like a mark whose query cannot be made, so the other blocks of the document are still drawn.
         if (e.mark === "grid") {
           client.queryError(new Error('A "grid" mark counts the rows of a table: give it {"from": ...}'));
+          return;
+        }
+        if (e.minZoom !== undefined || e.maxZoom !== undefined) {
+          client.queryError(new Error('"minZoom" and "maxZoom" query the rows in view: give the mark {"from": ...}'));
           return;
         }
         void track(ctx, view.ready.then(() => client.queryResult(rowsTable(e.data as Record<string, unknown>[]))));
