@@ -1,10 +1,11 @@
 // Mosaic's table input with Queria's cell text and stylesheet. Rows are fetched as they scroll into view (LIMIT and
 // OFFSET) and a click on a header sorts by its column (ORDER BY): both are Mosaic's.
-import type { MosaicClient } from "@uwdata/mosaic-core";
+import { clausePoints, type MosaicClient } from "@uwdata/mosaic-core";
 import { Table } from "@uwdata/mosaic-inputs";
 import { Query } from "@uwdata/mosaic-sql";
 import { bool, dateDay, float64, tableFromArrays, tableToIPC, timestamp, utf8, type DataType } from "@uwdata/flechette";
 import { base64, type Answers } from "./connector.js";
+import { wkbToWkt } from "./wkb.js";
 
 // The last word of a column name that holds codes, IDs or dates written as integers (13101, 202401).
 const CODE_WORDS = new Set(["code", "cd", "id", "no", "year", "yyyy", "month", "ym", "yyyymm", "ymd", "yyyymmdd", "fy", "nendo", "date"]);
@@ -66,11 +67,18 @@ export type TableOptions = NonNullable<ConstructorParameters<typeof Table>[0]>;
 
 type Format = (v: unknown) => string | HTMLElement;
 
-const cellOf = (column: string, locale: string | undefined, sqlType = ""): Format => {
+// A GEOMETRY column: DuckDB names its type GEOMETRY and sends its values as WKB, marked geoarrow.wkb in the Arrow field.
+// `geometry` tells the mark of the rows fetched so far, as a table answered from a record names the column VARCHAR.
+const cellOf = (column: string, locale: string | undefined, sqlType = "", geometry = () => false): Format => {
   const grouping = !isCodeColumn(column);
   const day = /^DATE$/i.test(sqlType.trim());
+  const isGeometry = () => /^GEOMETRY\b/i.test(sqlType.trim()) || geometry();
   return (v) => {
     if (isLink(v)) return link(v);
+    if (v instanceof Uint8Array && isGeometry()) {
+      const wkt = wkbToWkt(v);
+      if (wkt) return Object.assign(document.createElement("span"), { textContent: wkt, title: wkt });
+    }
     const text = cellText(v, grouping, locale, day);
     // Mosaic sets a string with innerText, which turns line breaks into <br>. Text and JSON go in a span instead, so
     // they stay on one line, and its title shows the whole value where the cell ends it with an ellipsis.
@@ -94,6 +102,12 @@ const formatOf = (own: TableOptions["format"], locale: string | undefined): Reco
     },
   });
 
+// The rows a scroll fetches at least: Mosaic's rowBatch by default. A smaller rowBatch (the rows of a record) is for the
+// first rows only.
+const NEXT_BATCH = 100;
+
+const GEOARROW_WKB = "geoarrow.wkb";
+
 // Mosaic's table queries from the offset it last scrolled to, also when a selection or a param asks for the rows
 // again, and then shows that batch as the first rows. A query that is not the next batch starts from the first row.
 class QueriaTableInput extends Table {
@@ -103,7 +117,15 @@ class QueriaTableInput extends Table {
     private readonly locale: string | undefined,
   ) {
     super({ ...options, format: formatOf(own, locale) });
+    this.first = this.limit;
   }
+
+  // The rows of the first query. Later queries fetch at least NEXT_BATCH rows, so a table that starts from a few rows
+  // of a record does not load the rest a few rows at a time.
+  private readonly first: number;
+
+  // The columns whose values come as WKB (GEOMETRY), from the Arrow fields of the rows fetched
+  private readonly geometries = new Set<string>();
 
   // Mosaic's formats know a column only by its name. A DATE column writes its dates without the time; a TIMESTAMP
   // column keeps the time, also at midnight.
@@ -111,7 +133,9 @@ class QueriaTableInput extends Table {
     await super.prepare();
     const formats = this.formats as Format[];
     this.formats = this.schema.map((s: { column: string; sqlType?: string }, i: number) =>
-      typeof this.own?.[s.column] === "function" ? formats[i] : cellOf(s.column, this.locale, s.sqlType),
+      typeof this.own?.[s.column] === "function"
+        ? formats[i]
+        : cellOf(s.column, this.locale, s.sqlType, () => this.geometries.has(s.column)),
     );
   }
 
@@ -122,9 +146,34 @@ class QueriaTableInput extends Table {
   override query(filter?: Parameters<Table["query"]>[0]): ReturnType<Table["query"]> {
     if (!this.paging) {
       this.offset = 0;
+      this.limit = this.first;
       this.isPending = false;
     }
     return super.query(filter);
+  }
+
+  override queryResult(data: Parameters<Table["queryResult"]>[0]): this {
+    const fields: { name: string; metadata?: Map<string, string> | null }[] = data?.schema?.fields ?? [];
+    for (const f of fields) if (f.metadata?.get("ARROW:extension:name") === GEOARROW_WKB) this.geometries.add(f.name);
+    return super.queryResult(data);
+  }
+
+  // The first row of each batch fetched: batches after the first can hold more rows than it
+  private starts(): number[] {
+    const sizes = (this.data as { numRows: number }[]).map((d) => d.numRows);
+    return sizes.map((_, i) => sizes.slice(0, i).reduce((a, b) => a + b, 0));
+  }
+
+  // Mosaic finds a row's batch by dividing by the batch size, which is the same for every batch only in Mosaic
+  override clause(rows: number[] | null): ReturnType<Table["clause"]> {
+    const starts = this.starts();
+    const fields = (this.schema as { column: string }[]).map((s) => s.column);
+    const values = rows?.map((row) => {
+      const i = starts.findLastIndex((start) => start <= row);
+      const { columns } = this.data[i] as { columns: Record<string, ArrayLike<unknown>> };
+      return fields.map((f) => columns[f][row - starts[i]]);
+    });
+    return clausePoints(fields, values, { source: this });
   }
 
   // The first rows are fetched without the next batch, so a table answered from a record (tableAnswers) starts no
@@ -136,6 +185,7 @@ class QueriaTableInput extends Table {
       return;
     }
     this.paging = true;
+    this.limit = Math.max(this.first, NEXT_BATCH);
     try {
       super.requestData(offset);
     } finally {
@@ -147,6 +197,11 @@ class QueriaTableInput extends Table {
   // small rowBatch). The next rows are then fetched when the reader wheels or swipes over the table.
   override update(): this {
     super.update();
+    // Mosaic numbers the rows of a batch from the batch size times its place; number them from the rows before it
+    const n = this.data.length - 1;
+    const count = (this.data[n] as { numRows: number }).numRows;
+    const start = this.starts()[n];
+    [...this.body.children].slice(start, start + count).forEach((tr, i) => Object.assign(tr, { __row__: start + i }));
     const el = this.element;
     // One pair of listeners at a time: the ones of an earlier batch go before the next are added.
     const stop = () => {
@@ -293,7 +348,8 @@ const ipc = (columns: Record<string, unknown[]>, types: Record<string, DataType>
  * first rows. Rows already at hand (such as a preview of the table) are then shown without a database; with
  * replayConnector and a fallback, a sort or a scroll past them runs on the fallback. `columns` are DuckDB types.
  * Pass at least `rowBatch` rows, or every row of the table: fewer rows read as the whole table, and the table input
- * then loads no more. The table input needs the same `rowBatch` and its `columns` in the same order.
+ * then loads no more. The table input needs the same `rowBatch` and its `columns` in the same order; a `rowBatch`
+ * under 100 is for these rows only, and a scroll past them fetches 100 rows at a time.
  */
 export const tableAnswers = (
   from: string,

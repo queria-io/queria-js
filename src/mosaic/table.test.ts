@@ -173,7 +173,7 @@ it("asks for the next rows on a wheel when the rows do not fill the table", asyn
   expect(asked).toEqual([]);
   el.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
   for (let i = 0; i < 50 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
-  expect(asked.some((sql) => /LIMIT 10 OFFSET 10/.test(sql))).toBe(true);
+  expect(asked.some((sql) => /LIMIT 100 OFFSET 10/.test(sql))).toBe(true);
 });
 
 it("sends the dates and times of tableAnswers as DuckDB gives them, and lists as text", async () => {
@@ -232,4 +232,51 @@ it("keeps the time of a TIMESTAMP at midnight and asks for more rows on a swipe 
   touch("touchmove", 50);
   for (let i = 0; i < 50 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
   expect(asked.some((sql) => /OFFSET 10/.test(sql))).toBe(true);
+});
+
+it("fetches 100 rows at a time past the first rows of a record, and numbers the rows across batches", async () => {
+  const { Coordinator } = await import("@uwdata/mosaic-core");
+  const { replayConnector } = await import("./connector.js");
+  const { tableAnswers } = await import("./table.js");
+  const { tableFromArrays, tableToIPC } = await import("@uwdata/flechette");
+  const columns = [{ name: "id", type: "BIGINT" }];
+  const asked: string[] = [];
+  const batch = (from: number, n: number) => tableFromArrays({ id: Float64Array.from({ length: n }, (_, i) => from + i) });
+  const connector = replayConnector(tableAnswers("t", columns, Array.from({ length: 10 }, (_, id) => ({ id })), { rowBatch: 10 }), {
+    fallback: {
+      query: async ({ sql }: { sql: string }) => {
+        asked.push(sql);
+        const [, limit, offset] = /LIMIT (\d+) OFFSET (\d+)/.exec(sql) ?? [];
+        return tableToIPC(batch(Number(offset), Number(offset) < 150 ? Number(limit) : 0), { format: "stream" });
+      },
+    } as never,
+  });
+  const el = queriaTable(new Coordinator(connector, { logger: null }), { from: "t", columns: ["id"], rowBatch: 10 });
+  for (let i = 0; i < 50 && el.querySelectorAll("tbody tr").length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  el.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+  for (let i = 0; i < 50 && el.querySelectorAll("tbody tr").length <= 10; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(asked.filter((sql) => sql.startsWith("SELECT")).map((sql) => /LIMIT \d+ OFFSET \d+/.exec(sql)?.[0])).toContain("LIMIT 100 OFFSET 10");
+  const trs = [...el.querySelectorAll("tbody tr")] as (Element & { __row__?: number })[];
+  expect(trs.length).toBe(110);
+  expect(trs.map((tr) => tr.__row__)).toEqual(trs.map((_, i) => i));
+});
+
+it("shows GEOMETRY values as WKT", async () => {
+  const { tableFromArrays, tableToIPC, binary } = await import("@uwdata/flechette");
+  const { Coordinator } = await import("@uwdata/mosaic-core");
+  const { replayConnector } = await import("./connector.js");
+  const { tableAnswers } = await import("./table.js");
+  const point = Uint8Array.from("01010000006666666666766140cdcccccccccc4140".match(/../g)!, (b) => parseInt(b, 16));
+  const table = tableFromArrays({ geom: [point] }, { types: { geom: binary() } });
+  table.schema.fields[0] = { ...table.schema.fields[0], metadata: new Map([["ARROW:extension:name", "geoarrow.wkb"]]) };
+  // The first rows come from a record that names the column VARCHAR; the rows of a sort come from DuckDB as WKB
+  const connector = replayConnector(tableAnswers("t", [{ name: "geom", type: "VARCHAR" }], [{ geom: "POINT (1 2)" }]), {
+    fallback: { query: async () => tableToIPC(table, { format: "stream" }) } as never,
+  });
+  const el = queriaTable(new Coordinator(connector, { logger: null }), { from: "t", columns: ["geom"] });
+  for (let i = 0; i < 50 && el.querySelectorAll("tbody tr").length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(el.querySelector("tbody td")?.textContent).toBe("POINT (1 2)");
+  (el.querySelector("th") as HTMLElement).click();
+  for (let i = 0; i < 50 && el.querySelector("tbody td")?.textContent === "POINT (1 2)"; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(el.querySelector("tbody td")?.textContent).toBe("POINT (139.7 35.6)");
 });
