@@ -32,7 +32,7 @@ export type Doc = {
 };
 
 export type RenderDocOptions = {
-  /** Runs the SQL. Needed unless every query has a recorded answer. */
+  /** Runs the SQL. Needed unless every query has a recorded answer, or the marks are given their rows. */
   connection?: Pick<Connection, "arrow" | "sources">;
   /**
    * Recorded answers: queries are answered from them, and the others go to the connection. With a connection, they
@@ -182,8 +182,8 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const versions = async () => versionsOf((await options.connection?.sources()) ?? []);
   const fresh = options.recorded && options.connection ? sameVersions(options.recorded.versions, await versions()) : true;
   const replay = options.recorded && fresh ? replayConnector(options.recorded.answers, { fallback: live }) : undefined;
-  const base = replay ?? live;
-  if (!base) throw new Error("renderDoc needs a connection, a connector or recorded answers");
+  // A document whose marks are given their rows sends no SQL, and needs no connection.
+  const base = replay ?? live ?? replayConnector({});
   const recorder = options.record ? recordingConnector(base) : undefined;
   const connector = recorder ?? base;
   const { drawSpecs } = await import("./render.js");
