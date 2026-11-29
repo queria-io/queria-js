@@ -15,7 +15,10 @@ describe("arrowGeometry", () => {
   });
 
   it("bends to the left, so arrows both ways do not overlap", () => {
-    const mid = (g: GeoJSON.GeometryCollection | null) => (g?.geometries[0] as GeoJSON.LineString).coordinates[10][1];
+    const mid = (g: GeoJSON.GeometryCollection | null) => {
+      const [line] = g?.geometries ?? [];
+      return line?.type === "LineString" ? line.coordinates[10][1] : NaN;
+    };
     expect(mid(arrowGeometry(139, 35, 140, 35))).toBeGreaterThan(35);
     expect(mid(arrowGeometry(140, 35, 139, 35))).toBeLessThan(35);
   });

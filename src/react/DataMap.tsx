@@ -1,4 +1,4 @@
-import { type MapLayer, type MapRenderOptions, renderMap } from "../render/data-map.js";
+import { type MapLayer, type MapRenderOptions, renderMap } from "../mosaic-map/layers.js";
 import { type Data, Frame, useDraw, useResult } from "./result.js";
 
 type Props = { layer: MapLayer; className?: string } & MapRenderOptions & Data;

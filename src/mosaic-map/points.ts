@@ -1,8 +1,8 @@
 // Many points on a map. deck.gl draws "dot" marks from the Arrow columns as typed arrays, and "grid" marks count the
 // points in the squares of Japan's grid square codes (地域メッシュ) in DuckDB. deck.gl is loaded on first use.
 import type { IControl, Map as MapLibreMap } from "maplibre-gl";
-import { colorScale, type AddedMapLayer, type MapLayer } from "../render/data-map.js";
-import { LAYER_COLORS, PALETTES, RAMP } from "../render/palette.js";
+import { colorScale, type AddedMapLayer, type MapLayer } from "./layers.js";
+import { LAYER_COLORS, PALETTES, RAMP } from "./palette.js";
 
 /** A result of Mosaic's coordinator, read by its columns */
 export type ArrowTable = {

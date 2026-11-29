@@ -3,11 +3,9 @@
 import { clauseIntervals, clausePoint, clausePoints, isParam, isSelection, MosaicClient, Param, Selection } from "@uwdata/mosaic-core";
 import { type FilterExpr, avg, column, count, first, last, max, median, min, mode, Query, stddev, sum, variance, verbatim, type ExprNode } from "@uwdata/mosaic-sql";
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { lit } from "../sql.js";
-import { addMapLayers, areaCode, boundarySource, legendElement, linkCss, loadMaplibre, MAP_STYLES, type AddedMapLayer, type AreaLevel, type MapLayer } from "../render/data-map.js";
-import type { Tone } from "../render/chart.js";
-import type { Palette } from "../render/palette.js";
-import type { ComputeFn, ComputeTable } from "./compute.js";
+import { addMapLayers, areaCode, boundarySource, legendElement, linkCss, loadMaplibre, MAP_STYLES, type AddedMapLayer, type AreaLevel, type MapLayer } from "./layers.js";
+import type { Tone } from "./tone.js";
+import type { Palette } from "./palette.js";
 import { arrowGeometry } from "./arrow.js";
 import { DeckPoints, gridRows, meshOf, type ArrowTable, type DotLayer } from "./points.js";
 
@@ -63,6 +61,11 @@ export type MapInteractor =
   | { select: "extent"; as: string | Selection; columns?: [string, string] }
   | { select: "click"; lng: string; lat: string; radius?: number | string; as?: string | Selection; columns?: [string, string]; search?: string };
 
+/** A function a search box calls: rows of `label`, `lng` and `lat` for the words typed */
+export type SearchFn = {
+  run: (args: { q: string }, ctx: { query: (sql: string) => Promise<ArrowTable> }) => Promise<readonly Record<string, unknown>[]>;
+};
+
 export type MapOptions = {
   entries: (MapMark | MapInteractor)[];
   height?: number;
@@ -81,8 +84,8 @@ export type MapContext = {
   maps?: MapLibreMap[];
   /** Work still running: maps loading before their layers connect, and layers drawing. settled() waits for it. */
   pending?: Set<Promise<unknown>>;
-  /** The functions of the document, for a search box */
-  functions?: Readonly<Record<string, ComputeFn>>;
+  /** The functions a search box calls, by name */
+  functions?: Readonly<Record<string, SearchFn>>;
 };
 
 /** Keep a promise in the context's pending work until it ends */
@@ -388,6 +391,9 @@ class LayerClient extends MosaicClient {
 /** The column the arrows' geometry is drawn from */
 const ARROW = "__arrow";
 
+/** A string literal of SQL */
+const lit = (s: string): string => `'${s.replaceAll("'", "''")}'`;
+
 /** A Param's value written in SQL */
 const sqlValue = (v: unknown): string =>
   v === null || v === undefined ? "NULL" : typeof v === "number" || typeof v === "bigint" ? String(v) : typeof v === "boolean" ? String(v).toUpperCase() : lit(String(v));
@@ -467,10 +473,10 @@ export const withinSql = ([lngCol, latCol]: [string, string], lng: number, lat: 
   return `power((${quote(lngCol)} - ${lng}) * ${kx}, 2) + power((${quote(latCol)} - ${lat}) * ${METERS_PER_DEGREE}, 2) <= ${meters * meters}`;
 };
 
-type Coordinator = { connect(c: MosaicClient): unknown; query(sql: string): Promise<unknown> };
+type Coordinator = { connect(c: MosaicClient): unknown; query(sql: string): Promise<ArrowTable> };
 
 /** A search box over the map: the rows the function returns for the words typed, and the one picked goes to `pick`. */
-const searchBox = (view: MapView, fn: ComputeFn, coordinator: Coordinator, pick: (lng: number, lat: number) => void): void => {
+const searchBox = (view: MapView, fn: SearchFn, coordinator: Coordinator, pick: (lng: number, lat: number) => void): void => {
   const ja = view.ctx.locale?.startsWith("ja") ?? false;
   const box = Object.assign(document.createElement("div"), { className: "queria-map-search" });
   box.style.cssText = "position:absolute;top:8px;left:8px;z-index:2;width:min(280px,calc(100% - 16px));font:13px sans-serif";
@@ -489,7 +495,7 @@ const searchBox = (view: MapView, fn: ComputeFn, coordinator: Coordinator, pick:
       const n = ++asked;
       if (!q) return list.replaceChildren();
       void fn
-        .run({ q }, { query: (sql) => coordinator.query(sql) as Promise<ComputeTable> })
+        .run({ q }, { query: (sql) => coordinator.query(sql) })
         .then((rows) => {
           if (n !== asked) return;
           list.replaceChildren(

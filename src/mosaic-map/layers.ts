@@ -1,7 +1,10 @@
 import type { CircleLayerSpecification, ExpressionSpecification, FilterSpecification, LayerSpecification, Map as MapLibreMap, MapLayerMouseEvent, PointLike, StyleSpecification } from "maplibre-gl";
-import { type Rows, toneOf } from "./chart.js";
+import { toneOf } from "./tone.js";
+import { fetchFrom } from "./fetch.js";
+
+/** Rows as objects */
+export type Rows = readonly Record<string, unknown>[];
 import { DIVERGING, LAYER_COLORS, LINE_RAMP, OTHER, type Palette, PALETTES, RAMP, SERIES } from "./palette.js";
-import { fetchFrom } from "../fetch.js";
 
 export type AreaLevel = "prefecture" | "city" | "small_area";
 

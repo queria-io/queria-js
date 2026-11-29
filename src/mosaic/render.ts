@@ -3,7 +3,7 @@ import { Coordinator, type Connector, type Param, type Selection } from "@uwdata
 import { astToDOM, parseSpec } from "@uwdata/mosaic-spec";
 import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/chart.js";
-import { queriaMap, type MapContext, type MapOptions } from "./map.js";
+import { queriaMap, type MapContext, type MapOptions } from "../mosaic-map/map.js";
 import { queriaTable, type TableInputOptions } from "./table.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
