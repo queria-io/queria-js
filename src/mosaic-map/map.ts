@@ -243,10 +243,24 @@ class LayerClient extends MosaicClient {
   }
 
   async prepare(): Promise<void> {
-    if (!this.inView || !this.coordinator) return;
-    const { lng, lat } = this.mark as MapMark & { lng: string; lat: string };
+    if (!this.coordinator) return;
+    const m = this.mark;
+    const name = channelName(m.fill);
+    // The colors' domain comes from the rows before any selection, which may already have a value, filters them. Marks
+    // that query the rows in view read every value of the column instead.
+    if (name !== undefined && m.mark !== "grid" && (!this.inView || typeof m.fill === "string")) {
+      // A mark the query cannot be made for reports it when it queries: the domain then comes from the first result.
+      try {
+        const q = this.inView ? Query.from(m.data.from).select({ [name]: column(name) }).distinct() : this.query([]);
+        this.domain = domainOf(Array.from((await this.coordinator.query(q)).getChild(name)?.toArray() ?? []));
+      } catch {
+        this.domain = undefined;
+      }
+    }
+    if (!this.inView) return;
+    const { lng, lat } = m as MapMark & { lng: string; lat: string };
     // The camera is fitted to every point first, since what is queried follows it.
-    const q = Query.from(this.mark.data.from).select({ w: min(lng), s: min(lat), e: max(lng), n: max(lat) });
+    const q = Query.from(m.data.from).select({ w: min(lng), s: min(lat), e: max(lng), n: max(lat) });
     const [r] = (await this.coordinator.query(q)).toArray() as { w: number | null; s: number; e: number; n: number }[];
     const map = await this.view.ready;
     if (r && r.w !== null) this.view.fit([r.w, r.s, r.e, r.n], true);
@@ -292,7 +306,7 @@ class LayerClient extends MosaicClient {
     if (m.mark === "grid") {
       const [dy, dx] = meshOf(zoom);
       return Query.from(m.data.from)
-        .select({ iy: verbatim(`floor(${quote(m.lat)} / ${dy})`), ix: verbatim(`floor(${quote(m.lng)} / ${dx})`), count: count() })
+        .select({ iy: verbatim(`floor(${quote(m.lat)} / ${dy})`), ix: verbatim(`floor(${quote(m.lng)} / ${dx})`), count: count(), dy: verbatim(String(dy)), dx: verbatim(String(dx)) })
         .where([...where, ...inView])
         .groupby("iy", "ix");
     }
@@ -344,7 +358,7 @@ class LayerClient extends MosaicClient {
     if (m.mark === "dot") {
       // Dots go to deck.gl as the Arrow columns: no row objects, so hundreds of thousands draw in a fraction of a second.
       const name = channelName(m.fill);
-      if (this.domain === undefined && name !== undefined) this.domain = domainOf(Array.from(table.getChild(name)?.toArray() ?? []));
+      if (this.domain === undefined && name !== undefined && table.numRows > 0) this.domain = domainOf(Array.from(table.getChild(name)?.toArray() ?? []));
       this.deck ??= new DeckPoints(map, this.id);
       this.added = await this.deck.draw(table, this.layer() as DotLayer, { index: this.index, locale: this.view.ctx.locale });
       this.view.drawLegend();
@@ -355,7 +369,8 @@ class LayerClient extends MosaicClient {
     const grid = m.mark === "grid";
     let layer: MapLayer = this.layer();
     if (grid) {
-      rows = gridRows(rows, meshOf(this.view.zoom()));
+      // The squares are the size the query counted in: the map may have zoomed to another level since.
+      rows = gridRows(rows, rows.length > 0 ? [Number(rows[0].dy), Number(rows[0].dx)] : meshOf(this.view.zoom()));
       const ja = this.view.ctx.locale?.startsWith("ja") ?? false;
       const name = ja ? "件数" : "Count";
       rows = rows.map((r) => ({ ...r, [name]: r.count }));
@@ -367,7 +382,7 @@ class LayerClient extends MosaicClient {
       }
       const name = channelName(m.fill);
       // The first result is the unfiltered one: keep its values as the colors' domain.
-      if (this.domain === undefined && name !== undefined) this.domain = domainOf(rows.map((r) => r[name]));
+      if (this.domain === undefined && name !== undefined && rows.length > 0) this.domain = domainOf(rows.map((r) => r[name]));
       layer = this.layer();
     }
     if (m.mark === "area") this.byTile = new Map(rows.map((r) => [areaCode(m.area as AreaLevel, r[m.code as string]) ?? "", r[m.code as string]]));
@@ -400,9 +415,9 @@ const sqlValue = (v: unknown): string =>
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
-/** Categories in order of first appearance, or the numbers, sorted. */
+/** Categories in order of first appearance, or every number, sorted: the scale reads their median. */
 const domainOf = (all: unknown[]): unknown[] => {
-  const values = [...new Set(all.filter((v) => v !== null && v !== undefined))];
+  const values = all.filter((v) => v !== null && v !== undefined);
   if (values.length > 0 && values.every((v) => typeof v === "number" || typeof v === "bigint")) return values.map(Number).sort((a, b) => a - b);
   return [...new Set(values.map(String))];
 };
@@ -498,8 +513,9 @@ const searchBox = (view: MapView, fn: SearchFn, coordinator: Coordinator, pick: 
         .run({ q }, { query: (sql) => coordinator.query(sql) })
         .then((rows) => {
           if (n !== asked) return;
+          const placed = rows.filter((r) => r.lng !== null && r.lat !== null && Number.isFinite(Number(r.lng)) && Number.isFinite(Number(r.lat)));
           list.replaceChildren(
-            ...rows.slice(0, 10).map((r) => {
+            ...placed.slice(0, 10).map((r) => {
               const li = Object.assign(document.createElement("li"), { role: "option", textContent: String(r.label ?? "") });
               li.style.cssText = "padding:6px 8px;cursor:pointer";
               li.onclick = () => {
@@ -558,7 +574,17 @@ const click = async (view: MapView, e: Extract<MapInteractor, { select: "click" 
     lng.update(x);
     lat.update(y);
   };
-  [lng, lat, radius].forEach((p) => p?.addEventListener("value", draw));
+  // The longitude and latitude are set one after the other: draw once both are there, so the selection queries once.
+  let queued = false;
+  const redraw = (): void => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      draw();
+    });
+  };
+  [lng, lat, radius].forEach((p) => p?.addEventListener("value", redraw));
   map.on("click", (ev) => set(ev.lngLat.lng, ev.lngLat.lat));
   marker.on("dragend", () => {
     const at = marker.getLngLat();

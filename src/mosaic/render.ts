@@ -3,7 +3,7 @@ import { Coordinator, type Connector, type Param, type Selection } from "@uwdata
 import { astToDOM, parseSpec } from "@uwdata/mosaic-spec";
 import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/chart.js";
-import { queriaMap, type MapContext, type MapOptions } from "../mosaic-map/map.js";
+import { queriaMap, type MapContext, type MapOptions, type SearchFn } from "../mosaic-map/map.js";
 import { queriaTable, type TableInputOptions } from "./table.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
@@ -22,8 +22,8 @@ export type DrawOptions = {
   font: string;
   locale?: string;
   cooperativeGestures?: boolean;
-  /** The functions data of type "compute" name */
-  functions?: Readonly<Record<string, ComputeFn>>;
+  /** The functions data of type "compute" and the maps' search boxes name */
+  functions?: Readonly<Record<string, ComputeFn | SearchFn>>;
   /** Called before computed data first change, when the recorded answers stop matching */
   onCompute?: () => void;
 };
@@ -66,8 +66,9 @@ export const drawSpecs = async (
   const computed = Object.entries(used).filter((e): e is [string, ComputeData] => isCompute(e[1]));
   const tables = Object.fromEntries(Object.entries(used).filter(([, d]) => !isCompute(d)).map(([name, d]) => [name, { replace: true, ...d }]));
   const compute = async (name: string, d: ComputeData, value: (param: string) => unknown): Promise<void> => {
-    const fn = options.functions?.[d.fn];
-    if (!fn) throw new Error(`No function "${d.fn}" for the data "${name}"`);
+    const found = options.functions?.[d.fn];
+    const fn = found && "columns" in found ? found : undefined;
+    if (!fn) throw new Error(`No function "${d.fn}" with "columns" for the data "${name}"`);
     const args = argValues(d.args, value);
     // Until every arg has a value, the table is there with no rows.
     const rows = Object.values(args).some((v) => v === null || v === undefined)

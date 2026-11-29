@@ -1,6 +1,6 @@
 // A Selection's first value, written in the spec's params: {"select": "single", "value": {"pref": ["東京都"]}}.
 // Mosaic's parser does not read it, so it is taken out before parsing and put in after the views are made. The clause
-// comes from no view on the page, so every view, highlights included, follows it until one is clicked.
+// comes from no view on the page, so every view, highlights included, follows it until a view sets the Selection.
 import { clausePoints, isSelection, type Param, type Selection } from "@uwdata/mosaic-core";
 
 /** The first value of a Selection: the values of each column, row by row */
@@ -25,11 +25,23 @@ export const valueRows = (value: SelectionValue): unknown[][] => {
   return Array.from({ length: n }, (_, i) => columns.map((c) => c[i]));
 };
 
-/** Put the values into the Selections made from the spec */
+/**
+ * Put the values into the Selections made from the spec. A single Selection replaces the value with the first clause a
+ * view sets; the others keep the clause of every source, so the value is taken out once another source updates them.
+ */
 export const setValues = (active: ReadonlyMap<string, Param<unknown> | Selection>, values: Readonly<Record<string, SelectionValue>>): void => {
-  const source = { reset: () => undefined };
   Object.entries(values).forEach(([name, value]) => {
     const selection = active.get(name);
-    if (selection && isSelection(selection)) selection.update(clausePoints(Object.keys(value), valueRows(value), { source }));
+    if (!selection || !isSelection(selection)) return;
+    const source = { reset: () => undefined };
+    const initial = clausePoints(Object.keys(value), valueRows(value), { source });
+    selection.update(initial);
+    if (selection.single) return;
+    const drop = (clauses: { active?: { source?: unknown } }): void => {
+      if (clauses.active?.source === source) return;
+      selection.removeEventListener("value", drop);
+      selection.update({ ...initial, value: null, predicate: null });
+    };
+    selection.addEventListener("value", drop);
   });
 };

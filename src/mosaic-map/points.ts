@@ -39,43 +39,64 @@ const rgba = (hex: string, alpha: number): number[] => [...[1, 3, 5].map((i) => 
 
 type Overlay = {
   setProps(props: { layers: unknown[] }): void;
-  pickObject(o: { x: number; y: number; radius?: number }): { index: number } | null;
+  pickObject(o: { x: number; y: number; radius?: number; layerIds?: string[] }): { index: number } | null;
 };
 
 /** What a dot layer reads: the columns of the position, the color and the text shown on hover */
 export type DotLayer = MapLayer & { lng: string; lat: string };
 
-/** Points drawn by deck.gl in the MapLibre map's WebGL context, under the map's labels. */
+/**
+ * The deck.gl overlay of a map, shared by its dot layers. In interleaved mode deck.gl keeps one Deck per map, so the
+ * layers of every dot mark are set together, or each one would replace the others.
+ */
+type Shared = {
+  overlay: Promise<Overlay>;
+  /** The layers by id, in the order they were first drawn; null for a layer cleared */
+  layers: Map<string, unknown>;
+  tooltips: Map<string, (i: number) => string | null>;
+};
+
+const shared = new WeakMap<MapLibreMap, Shared>();
+
+/** Points drawn by deck.gl in the MapLibre map's WebGL context. */
 export class DeckPoints {
-  private overlay: Promise<Overlay> | null = null;
   private current: Overlay | null = null;
   private positions = new Float64Array();
-  private tooltip: (i: number) => string | null = () => null;
 
   constructor(
     readonly map: MapLibreMap,
     readonly id: string,
   ) {}
 
-  private load(): Promise<Overlay> {
-    this.overlay ??= import("@deck.gl/mapbox").then(({ MapboxOverlay }) => {
-      const overlay = new MapboxOverlay({
+  private shared(): Shared {
+    const found = shared.get(this.map);
+    if (found) return found;
+    const tooltips = new Map<string, (i: number) => string | null>();
+    const overlay = import("@deck.gl/mapbox").then(({ MapboxOverlay }) => {
+      const o = new MapboxOverlay({
         interleaved: true,
         layers: [],
-        getTooltip: ({ index }: { index: number }) => {
-          const text = index >= 0 ? this.tooltip(index) : null;
+        getTooltip: ({ index, layer }: { index: number; layer?: { id: string } | null }) => {
+          const text = index >= 0 && layer ? (tooltips.get(layer.id)?.(index) ?? null) : null;
           return text ? { text } : null;
         },
       });
-      this.map.addControl(overlay as unknown as IControl);
-      this.current = overlay as unknown as Overlay;
-      return this.current;
+      this.map.addControl(o as unknown as IControl);
+      return o as unknown as Overlay;
     });
-    return this.overlay;
+    const made: Shared = { overlay, layers: new Map(), tooltips };
+    shared.set(this.map, made);
+    return made;
+  }
+
+  private static layersOf(s: Shared): unknown[] {
+    return [...s.layers.values()].filter((l) => l !== null);
   }
 
   async draw(table: ArrowTable, layer: DotLayer, { index = 0, locale }: { index?: number; locale?: string }): Promise<{ layers: AddedMapLayer[]; remove: () => void }> {
-    const [overlay, { ScatterplotLayer }] = await Promise.all([this.load(), import("@deck.gl/layers")]);
+    const s = this.shared();
+    const [overlay, { ScatterplotLayer }] = await Promise.all([s.overlay, import("@deck.gl/layers")]);
+    this.current = overlay;
     const n = table.numRows;
     const [lng, lat] = [table.getChild(layer.lng)?.toArray() ?? [], table.getChild(layer.lat)?.toArray() ?? []];
     const positions = new Float64Array(n * 2);
@@ -95,33 +116,38 @@ export class DeckPoints {
     const plain = rgba(fixed, layer.opacity ?? 0.9);
     for (let i = 0; i < n; i++) fill.set(layer.color ? (colorOf.get(values[i]) ?? plain) : plain, i * 4);
     const shown = [layer.label, ...(layer.popup ?? [])].filter((c): c is string => typeof c === "string").map((c) => [c, table.getChild(c)] as const);
-    this.tooltip = (i) => shown.map(([c, col]) => (c === layer.label ? String(col?.at(i) ?? "") : `${c}: ${String(col?.at(i) ?? "")}`)).join("\n") || null;
+    s.tooltips.set(this.id, (i) => shown.map(([c, col]) => (c === layer.label ? String(col?.at(i) ?? "") : `${c}: ${String(col?.at(i) ?? "")}`)).join("\n") || null);
     this.positions = positions;
-    overlay.setProps({
-      layers: [
-        new ScatterplotLayer({
-          id: this.id,
-          data: { length: n, attributes: { getPosition: { value: positions, size: 2 }, getFillColor: { value: fill, size: 4, normalized: true } } },
-          radiusUnits: "pixels",
-          getRadius: 3,
-          radiusMinPixels: 1,
-          stroked: false,
-          pickable: true,
-        }),
-      ],
-    });
+    s.layers.set(
+      this.id,
+      new ScatterplotLayer({
+        id: this.id,
+        data: { length: n, attributes: { getPosition: { value: positions, size: 2 }, getFillColor: { value: fill, size: 4, normalized: true } } },
+        radiusUnits: "pixels",
+        getRadius: 3,
+        radiusMinPixels: 1,
+        stroked: false,
+        pickable: true,
+      }),
+    );
+    overlay.setProps({ layers: DeckPoints.layersOf(s) });
     const legend = scaled.legend && { ...scaled.legend, column: layer.color ?? "" };
     const entry: AddedMapLayer = { id: this.id, name: layer.name, kind: "point", color: fixed, legend: layer.legend === false ? null : legend, error: null };
     return { layers: [entry], remove: () => this.clear() };
   }
 
   clear(): void {
-    void this.overlay?.then((o) => o.setProps({ layers: [] }));
+    const s = shared.get(this.map);
+    if (!s?.layers.has(this.id)) return;
+    // The entry stays, so that the layer keeps its place among the others when it is drawn again.
+    s.layers.set(this.id, null);
+    s.tooltips.delete(this.id);
+    void s.overlay.then((o) => o.setProps({ layers: DeckPoints.layersOf(s) }));
   }
 
   /** The position of the point under the pixel, if any */
   pick(point: { x: number; y: number }): [number, number] | null {
-    const hit = this.current?.pickObject({ ...point, radius: 4 });
+    const hit = this.current?.pickObject({ ...point, radius: 4, layerIds: [this.id] });
     return hit ? [this.positions[hit.index * 2], this.positions[hit.index * 2 + 1]] : null;
   }
 }
