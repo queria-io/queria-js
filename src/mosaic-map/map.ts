@@ -180,6 +180,8 @@ class MapView {
   readonly ready: Promise<MapLibreMap>;
   private legend: HTMLElement | null = null;
   private fitted: boolean;
+  /** Whether a search box is over the top left corner, where the legend then gives way to the bottom left */
+  searched = false;
   /** The map once its style has loaded */
   current: MapLibreMap | null = null;
 
@@ -231,7 +233,7 @@ class MapView {
   drawLegend(): void {
     this.legend?.remove();
     const entries = this.entries();
-    this.legend = legendElement(entries, this.ctx.tone, { locale: this.ctx.locale });
+    this.legend = legendElement(entries, this.ctx.tone, { locale: this.ctx.locale, corner: this.searched ? "bottom-left" : "top-left" });
     if (this.legend) this.element.appendChild(this.legend);
   }
 
@@ -610,6 +612,8 @@ const searchBox = (view: MapView, fn: SearchFn, coordinator: Coordinator, pick: 
   list.style.cssText = "margin:4px 0 0;padding:0;list-style:none;background:#fff;color:#18181b;border-radius:6px;box-shadow:0 2px 6px rgb(0 0 0/.15);max-height:240px;overflow:auto";
   box.append(input, list);
   view.element.append(box);
+  view.searched = true;
+  view.drawLegend();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
   input.addEventListener("input", () => {
