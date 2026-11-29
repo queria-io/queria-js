@@ -1,4 +1,4 @@
-import type { Rows } from "./chart.js";
+import type { Rows } from "./look.js";
 import { esc } from "./escape.js";
 
 export type KpiOptions = {

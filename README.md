@@ -1,6 +1,6 @@
 # queria
 
-Query and visualize [Queria](https://queria.io/) open data in the browser. SQL runs in DuckDB WASM, linked charts and maps are drawn with Mosaic, single charts with Vega-Lite, and the sources and licenses of the datasets are shown under each chart.
+Query and visualize [Queria](https://queria.io/) open data in the browser. SQL runs in DuckDB WASM, charts and maps are drawn with Mosaic, and the sources and licenses of the datasets are shown under each chart.
 
 This package is in 0.x. Breaking changes can happen in any release until 1.0.
 
@@ -52,78 +52,49 @@ await renderDoc(el, {
 
 ## HTML without a build step
 
-Load the elements from jsDelivr. Vega-Lite, MapLibre and DuckDB WASM are loaded from the same CDN when a chart or map first needs them, so a single HTML file is enough.
+Load the elements from jsDelivr. MapLibre and DuckDB WASM are loaded from the same CDN when a map or a query first needs them, so a single HTML file is enough.
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/npm/queria@0.1/elements/define/+esm"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/queria@0.25/elements/define/+esm"></script>
 
-<queria-chart
-  datasets="queria/e_stat"
-  spec='{"mark": "bar", "encoding": {"x": {"field": "year", "type": "ordinal"}, "y": {"field": "population", "type": "quantitative"}}}'
-  sql="SELECT year, any_value(value) AS population FROM e_stat.ssds.a_municipal_population
-       WHERE area = '13224' AND cat01 = 'A1101' GROUP BY year ORDER BY year"></queria-chart>
+<queria-doc datasets="queria/e_stat" src="doc.json"></queria-doc>
 ```
 
-Charts are gray by default. To make a point, color values purple with `highlight`: a name on an axis (`highlight="世田谷区"`), a series of a color field, or a JSON array of them. Dates match their day (`"2020-04-01"`). When no value is found, the chart keeps its colors. A color by a number whose values are below zero and above runs red through white at zero to blue, unless the spec sets the scale's scheme, range or domain; other numbers run light to dark blue. In JavaScript, `renderChart(el, spec, rows, { highlight })` returns `highlighted`, which says whether a value was found. To start loading the chart code while the data loads, call `preloadChart()`.
-
-To explain a point, add a short note with an arrow: `annotations='[{"at": "2020", "text": "Station opened"}]'`. `at` picks the row the arrow points to, by a value of the x, y or color field, or by several values that must all match (`["2020", "Setagaya"]`). The note is placed 20px right and 30px above the point; `dx` and `dy` move it (in pixels). Notes work on single and layered charts. Notes whose row is not found are left out, and `renderChart` returns `annotated`, the number of notes drawn. In React and JavaScript, pass `annotations` the same way.
-
-Under each chart, map and table that ran SQL, a folded "SQL" section shows the query and links to queria.io, where readers can rerun and change it without signing in, and save it as a report. Charts open as charts. In JavaScript, `await q.shareUrl(sql, spec)` returns the link.
-
-Write each chart, map or table as one SQL statement, with its steps as `WITH` clauses. The link then carries everything needed to reproduce it.
-
-In a module script, import the functions from `https://cdn.jsdelivr.net/npm/queria@0.1/+esm`.
+`src` loads the document from a URL; `doc` takes it as JSON instead. `cooperative-gestures` keeps the wheel and one finger for scrolling the page over its maps, for maps inside a feed or a chat. In a module script, import the functions from `https://cdn.jsdelivr.net/npm/queria@0.25/+esm`.
 
 ## HTML with a bundler
 
 ```html
 <script type="module">import "queria/elements/define";</script>
 
-<queria-chart
-  datasets="queria/e_stat"
-  spec='{"mark": "line", "encoding": {"x": {"field": "year"}, "y": {"field": "population", "type": "quantitative"}}}'
-  sql="SELECT year, any_value(value) AS population FROM e_stat.ssds.a_municipal_population
-       WHERE area = '13224' AND cat01 = 'A1101' GROUP BY year ORDER BY year"></queria-chart>
+<queria-doc datasets="queria/e_stat" src="doc.json"></queria-doc>
 ```
 
 ## React
 
 ```tsx
-import { Chart, QueriaProvider } from "queria/react";
+import { Doc, QueriaProvider } from "queria/react";
 
 <QueriaProvider datasets={["queria/e_stat"]}>
-  <Chart sql={sql} spec={spec} />
+  <Doc doc={doc} />
 </QueriaProvider>;
 ```
 
 ## JavaScript
 
 ```ts
-import { connect, renderChart } from "queria";
+import { connect, renderDoc } from "queria";
 
 const q = connect({ datasets: ["queria/e_stat"] });
-await renderChart(el, spec, await q.sql(sql));
+await renderDoc(el, doc, { connection: q });
+const rows = await q.sql(sql);
 ```
 
 SQL that calls `ST_*` functions loads the DuckDB spatial extension on first use.
 
 To read datasets that are not public, pass a data token (`qd_...`) or a function that returns one: `connect({ datasets, token })`. The token is sent to the Queria API and to the hosts of the declared datasets. DuckDB is shared by the page, so use one token per page.
 
-To link a result to a page on queria.io that runs the same SQL and shows the table, with no login, use `await q.shareUrl(sql)`. Without a connection, `shareLink(sharePayload(sql, [{ alias: "e_gov", qualifiedName: "queria/e_gov" }]))` makes the same URL; pass a Vega-Lite spec as the third argument of `sharePayload` to show a chart instead of the table.
-
-## Images
-
-To post a chart on social media, make it a PNG image: `chartPng(spec, rows, { sources, highlight, annotations })` returns a 1200 × 630 PNG blob in Queria's look, on a solid background, with the sources and the Queria logo under the chart. Pass the datasets from `await q.sources(sql)` as `sources`. `theme` picks light (the default) or dark colors; `width` and `height` set the size in CSS pixels (600 × 315 by default) and `scale` the pixels per CSS pixel (2 by default).
-
-```ts
-import { chartPng, connect } from "queria";
-
-const q = connect({ datasets: ["queria/e_stat"] });
-const blob = await chartPng(spec, await q.sql(sql), { sources: await q.sources(sql) });
-Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "chart.png" }).click();
-```
-
-`chartSvg` takes the same options and returns the image as SVG text. It also runs in Node, for images made at build time or on a server. The image uses the fonts installed where it is drawn.
+Under each table and number that ran SQL, a folded "SQL" section shows the query and links to queria.io, where readers can rerun and change it without signing in, and save it as a report. In JavaScript, `await q.shareUrl(sql)` returns the link. Without a connection, `shareLink(sharePayload(sql, [{ alias: "e_gov", qualifiedName: "queria/e_gov" }]))` makes the same URL. Write each table as one SQL statement, with its steps as `WITH` clauses, so the link carries everything needed to reproduce it.
 
 ## Tables
 
@@ -143,18 +114,13 @@ Shows up to 100 rows (`limit` changes it). In React, `<Table sql={sql} />`; in J
 
 Shows the `value` column of the last row large, with its change from the row before it ("前年比 +0.9% (+1.3万人)"). To compare with another column of the last row, name it in `compare`. Numbers from 10,000 are written with 万 and 億 on Japanese pages and K, M, B elsewhere; `compact="false"` writes them in full. With `unit="%"`, the change is in points. `compare-label` replaces "前年比". In React, `<Kpi sql={sql} value="population" />`; in JavaScript, `renderKpi(el, rows, { value })`.
 
-## Maps
+## Maps of your own
 
-```html
-<queria-map datasets="queria/e_stat" sql="SELECT area AS lg_code, value AS population FROM ..."
-  layer='{"area": "city", "code": "lg_code", "color": "population", "label": "lg_code"}'></queria-map>
-```
+To draw rows on a MapLibre map of your own, call `addMapLayers(map, [{ layer, rows }, ...], { below })` once its style has loaded. A `layer` puts rows on the map by area code (`area` is `prefecture`, `city` or `small_area`, `code` is the column), by position (`lng` and `lat` columns) or by GeoJSON geometries (`geometry` is a column of GeoJSON text or objects, such as `ST_AsGeoJSON(geom)`). Geometries with lines are drawn as lines with a white casing; a polygon collected with a line in a `GeometryCollection` is drawn as its arrowhead. `color` colors by a column: numbers with a sign (some below zero, some above), unless a `palette` is set, from red through white at zero to blue, both sides to the same bound with the outer 2% taking the end colors; other numbers (also numbers written as text) from light to dark blue, on a log scale with the middle value in the legend when a few values are far larger than the rest, and lines from thin to thick; other values one color each in the order they first appear, with the values after the seventh gathered in gray as "Other". `scale` (`category`, `linear`, `log` or `diverging`) sets the coloring instead, `ends` puts words for the two ends under the legend (such as `["減少", "増加"]`), and `palette` (`blues`, `reds`, `greens`, `oranges`, `purples` or `grays`) the ramp. The legend (`"legend": false` hides it) is titled by `name` or else the column. `label` names a row on hover or tap, under `name`, and `popup` lists more columns to show there. Numbers on the legend and on hover follow `locale`, by default the page's `lang`. A layer added with the id `ROWS_LAYER` can be listened to for clicks on the rows (a feature has the area `code`, or the `row` index for points and geometries).
 
-`layer` puts rows on the map by area code (`area` is `prefecture`, `city` or `small_area`, `code` is the column), by position (`lng` and `lat` columns) or by GeoJSON geometries (`geometry` is a column of GeoJSON text or objects, such as `ST_AsGeoJSON(geom)`). Geometries with lines are drawn as lines with a white casing; a polygon collected with a line in a `GeometryCollection` is drawn as its arrowhead. `color` colors by a column: numbers with a sign (some below zero, some above), unless a `palette` is set, from red through white at zero to blue, both sides to the same bound with the outer 2% taking the end colors; other numbers (also numbers written as text) from light to dark blue, on a log scale with the middle value in the legend when a few values are far larger than the rest, and lines from thin to thick; other values one color each in the order they first appear, with the values after the seventh gathered in gray as "Other". `scale` (`category`, `linear`, `log` or `diverging`) sets the coloring instead, `ends` puts words for the two ends under the legend (such as `["減少", "増加"]`), and `palette` (`blues`, `reds`, `greens`, `oranges`, `purples` or `grays`) the ramp. The legend (`"legend": false` hides it) is titled by `name` or else the column. `label` names a row on hover or tap, under `name`, and `popup` lists more columns to show there. Numbers on the legend and on hover follow the page's `lang`, or `locale`. In React, use `<DataMap sql={sql} layer={layer} />`; in JavaScript, `renderMap(el, layer, rows)`, which returns the MapLibre map once the rows are added, without waiting for the base map's tiles: listen to the layer `ROWS_LAYER` for clicks on the rows (a feature has the area `code`, or the `row` index for points and geometries). When there are rows but none can be placed (no area code matches a boundary, no row has a position), it throws a `MapPlacementError` naming the columns. `cooperativeGestures: true` (the `cooperative-gestures` attribute) keeps the wheel and one finger for scrolling the page, for maps inside a feed or a chat. The package links maplibre-gl's CSS unless the page already has it. The map height is the CSS variable `--queria-map-height` (400px by default).
+Areas go under lines and lines under points; a layer without `color` takes its own color. `below: { fill, point }` names your layers to put areas, and lines and points, under. Areas need the boundary sources of Queria's style (`MAP_STYLES`, `boundarySource(area)`). It returns each layer's legend entry and `error` (why no row could be placed), the bounds of all the rows, `remove()`, and `textAt(point)`, the hover text of the rows under a point. `popups: false` shows no popup on hover or tap, for a map that opens popups of its own with that text. `index` keeps a layer's own color when others are hidden. `legendElement(layers, theme, { locale, corner })` draws their legend in the top left (or `bottom-left`) corner.
 
-To draw several layers on a map of your own, call `addMapLayers(map, [{ layer, rows }, ...], { below })` once its style has loaded. Areas go under lines and lines under points; a layer without `color` takes its own color. `below: { fill, point }` names your layers to put areas, and lines and points, under. Areas need the boundary sources of Queria's style (`boundarySource(area)`). It returns each layer's legend entry and `error` (why no row could be placed), the bounds of all the rows, `remove()`, and `textAt(point)`, the hover text of the rows under a point. `popups: false` shows no popup on hover or tap, for a map that opens popups of its own with that text. `index` keeps a layer's own color when others are hidden. `legendElement(layers, theme, { locale, corner })` draws their legend in the top left (or `bottom-left`) corner.
-
-With a bundler, maps need `maplibre-gl`; install it only when you use maps. Charts need nothing more: their code is loaded on first use.
+With a bundler, maps need `maplibre-gl`; install it only when you use maps. The map height of a document is the CSS variable `--queria-map-height` (400px by default).
 
 ## Content Security Policy
 
@@ -166,7 +132,7 @@ Pages with a Content Security Policy, such as apps inside AI chats, must allow t
 - `style-src`: `https://cdn.jsdelivr.net` (maplibre-gl's CSS, for maps)
 - `img-src`: `data:` and `blob:` (for maps)
 
-Where the page cannot reach these hosts at all, get the rows elsewhere (for example from Queria's MCP server) and draw them without SQL: `renderChart(el, spec, rows)`, `renderTable(el, rows)`, or `<queria-chart rows='[...]'>`. Declare the datasets the rows came from in `datasets` so their sources are shown.
+Where the page cannot run SQL, get the rows elsewhere (for example from Queria's MCP server) and draw them without SQL: `<queria-table rows='[...]'>`, with the datasets the rows came from in `datasets`, reads only the sources of those datasets from `https://api.queria.io` and shows them under the table. Where the page cannot reach any of these hosts, `renderTable(el, rows)` draws the rows, and `renderDoc(el, doc, { recorded })` without a connection draws a document from its recorded answers; show the sources and licenses of the datasets yourself.
 
 ## License
 

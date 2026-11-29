@@ -1,4 +1,4 @@
-import type { Rows } from "./chart.js";
+import type { Rows } from "./look.js";
 
 export type TableOptions = {
   /** Rows shown at most. 100 by default. */

@@ -3,22 +3,11 @@
   <head><meta charset="utf-8" /><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css" /><title>queria example</title></head>
   <body style="font-family: sans-serif; max-width: 520px">
     <h2>Web Component</h2>
-    <queria-chart
-      save-image
+    <queria-doc
       api-url=""
       datasets="queria/e_stat"
-      spec='{"mark": "line", "height": 160, "encoding": {"x": {"field": "year", "type": "ordinal"}, "y": {"field": "population", "type": "quantitative"}, "color": {"field": "name"}}}'
-      sql="SELECT year, CASE area WHEN '13224' THEN 'Tama' ELSE 'Musashino' END AS name, any_value(value) AS population
-           FROM e_stat.ssds.a_municipal_population
-           WHERE area IN ('13224', '13203') AND cat01 = 'A1101' AND value IS NOT NULL
-           GROUP BY ALL ORDER BY year"></queria-chart>
-    <queria-map
-      api-url=""
-      datasets="queria/e_stat"
-      map-style="/style.json"
-      layer='{"area": "city", "code": "lg_code", "color": "population", "label": "lg_code"}'
-      sql="SELECT area AS lg_code, any_value(value) AS population FROM e_stat.ssds.a_municipal_population
-           WHERE area LIKE '13%' AND area &lt; '13300' AND area &lt;&gt; '13100' AND year = 2020 AND cat01 = 'A1101' AND value IS NOT NULL GROUP BY area"></queria-map>
+      doc='{"data": {"pop": {"type": "table", "query": "SELECT year, CASE area WHEN &apos;13224&apos; THEN &apos;Tama&apos; ELSE &apos;Musashino&apos; END AS name, any_value(value) AS population FROM e_stat.ssds.a_municipal_population WHERE area IN (&apos;13224&apos;, &apos;13203&apos;) AND cat01 = &apos;A1101&apos; AND value IS NOT NULL GROUP BY ALL"}},
+           "blocks": [{"id": "b1", "type": "spec", "spec": {"plot": [{"mark": "lineY", "data": {"from": "pop"}, "x": "year", "y": "population", "stroke": "name"}], "height": 160}}]}'></queria-doc>
     <queria-powered-by></queria-powered-by>
     <h2>React</h2>
     <div id="root"></div>

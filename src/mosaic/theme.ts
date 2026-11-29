@@ -1,6 +1,6 @@
 // Queria's look for Mosaic specs, laid over the spec before Mosaic reads it: gray marks, the Queria purple for what
 // is highlighted, the page's font, and number formats by name. It changes no value the spec sets itself.
-import { TONES, type Tone } from "../render/chart.js";
+import { TONES, type Tone } from "../render/look.js";
 
 type Spec = Record<string, unknown>;
 
