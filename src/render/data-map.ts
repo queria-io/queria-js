@@ -31,6 +31,11 @@ export type MapLayer = ({ area: AreaLevel; code: string } | { lng: string; lat: 
   palette?: Palette;
   /** More columns shown on hover, one line each. */
   popup?: string[];
+  /**
+   * The values the colors are spread over: categories in the order of their colors, or numbers whose spread sets the
+   * scale. By default the rows' own. Fixing it keeps the color of a value while the rows are filtered.
+   */
+  domain?: readonly unknown[];
 };
 
 /** Queria's map styles. They keep their URL when the tiles are rebuilt, and hold the boundary sources. */
@@ -164,6 +169,8 @@ export type ColorOptions = {
   fixed?: string;
   /** The language of the "Other" category. */
   locale?: string;
+  /** Categories in the order of their colors, or numbers whose spread sets the scale, instead of the rows' own. */
+  domain?: readonly unknown[];
 };
 
 /**
@@ -177,14 +184,14 @@ export const colorScale = (
   rows: Rows,
   column: string | undefined,
   placed: (i: number) => boolean = () => true,
-  { scale, ramp = RAMP, fixed = LAYER_COLORS[0], locale, ends }: ColorOptions = {},
+  { scale, ramp = RAMP, fixed = LAYER_COLORS[0], locale, ends, domain }: ColorOptions = {},
 ): { colors: string[]; positions: number[] | null; legend: Legend | null } => {
   if (column === undefined) return { colors: rows.map(() => fixed), positions: null, legend: null };
   const values = rows.map((r) => r[column]);
   const shown = values.filter((_, i) => placed(i));
   if (scale === "category" || (scale === undefined && isCategorical(shown))) {
     const other = otherLabel(locale);
-    const order = [...new Set(shown.map(textOf).filter((l) => l !== ""))];
+    const order = [...new Set([...(domain ?? []), ...shown].map(textOf).filter((l) => l !== ""))];
     const overflow = order.length > SERIES.length;
     // When the values are gathered, a value that is itself "Other" joins them, so the legend has one "Other".
     const named = (overflow ? order.filter((l) => l !== other) : order).slice(0, SERIES.length);
@@ -196,7 +203,10 @@ export const colorScale = (
     };
   }
   const nums = values.map(toNumber);
-  const sorted = nums.filter((v, i): v is number => v !== null && placed(i)).sort((a, b) => a - b);
+  // A domain of numbers stands for the rows the scale was first made from, so the scale stays as it was.
+  const fixedValues = domain?.map(toNumber).filter((v): v is number => v !== null) ?? [];
+  const own = nums.filter((v, i): v is number => v !== null && placed(i));
+  const sorted = (fixedValues.length > 0 && own.length > 0 ? fixedValues : own).sort((a, b) => a - b);
   if (sorted.length === 0) return { colors: rows.map(() => fixed), positions: null, legend: null };
   const [min, max] = [sorted[0], sorted[sorted.length - 1]];
   // A ramp the author picked (a palette) keeps numbers with a sign on that ramp, unless the scale asks for red to blue.
@@ -405,7 +415,7 @@ type LayerContext = { index?: number; locale?: string; bbox?: Record<string, Bbo
 const layerColors = (layer: MapLayer, rows: Rows, { index = 0, locale, bbox = null }: LayerContext) => {
   const ramp = layer.palette ? PALETTES[layer.palette] : layerKind(layer, rows) === "line" ? LINE_RAMP : RAMP;
   const fixed = layer.palette ? PALETTES[layer.palette][1] : LAYER_COLORS[index % LAYER_COLORS.length];
-  return { fixed, ...colorScale(rows, layer.color, (i) => isPlaced(layer, rows[i], bbox), { scale: layer.scale, ramp, fixed, locale, ends: layer.ends }) };
+  return { fixed, ...colorScale(rows, layer.color, (i) => isPlaced(layer, rows[i], bbox), { scale: layer.scale, ramp, fixed, locale, ends: layer.ends, domain: layer.domain }) };
 };
 
 /** Points as GeoJSON. Rows without a valid position are left out. A feature's `row` is the index of its row. */
@@ -543,7 +553,7 @@ const pageHasMapCss = (): boolean =>
   });
 
 /** Link maplibre-gl's stylesheet once, unless the page has it already. Without it the map's controls and popups break. */
-const linkCss = (version: string): void => {
+export const linkCss = (version: string): void => {
   if (document.querySelector('link[href*="maplibre-gl"]') || pageHasMapCss()) return;
   document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: maplibreCss(version) }));
 };

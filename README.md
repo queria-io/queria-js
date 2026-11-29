@@ -1,12 +1,53 @@
 # queria
 
-Query and visualize [Queria](https://queria.io/) open data in the browser. SQL runs in DuckDB WASM, charts are drawn with Vega-Lite, and the sources and licenses of the datasets are shown under each chart.
+Query and visualize [Queria](https://queria.io/) open data in the browser. SQL runs in DuckDB WASM, linked charts and maps are drawn with Mosaic, single charts with Vega-Lite, and the sources and licenses of the datasets are shown under each chart.
 
 This package is in 0.x. Breaking changes can happen in any release until 1.0.
 
 ## Datasets
 
 Declare every dataset the SQL reads by its fully qualified name (`handle/name`). In SQL, refer to it by the last part of the name, as in `e_stat.<schema>.<table>`. To read two datasets with the same name, give them aliases: `{ a: "alice/e_stat", b: "bob/e_stat" }`.
+
+## Documents with linked views
+
+`renderDoc` draws a document whose charts, maps, inputs and tables are [Mosaic](https://idl.uw.edu/mosaic/) specs. The document's `data` become tables in DuckDB once, and its `params` (Mosaic's Params and Selections) are shared by every block, so a selection in one block filters the others.
+
+```ts
+import { connect, renderDoc } from "queria";
+
+await renderDoc(el, {
+  layout: "flow",
+  data: { lp: { type: "table", query: "SELECT city_code, use_category, current_price FROM reinfolib.main.mart_land_prices WHERE year = 2026" } },
+  params: { cat: { select: "intersect" }, filter: { select: "crossfilter", include: ["$cat"] } },
+  blocks: [
+    { id: "b1", type: "spec", spec: { plot: [
+      { mark: "barX", data: { from: "lp", filterBy: "$filter" }, x: { count: null }, y: "use_category" },
+      { select: "toggleY", as: "$cat" },
+      { select: "highlight", by: "$cat" },
+    ], xTickFormat: "ja-compact" } },
+    { id: "b2", type: "spec", spec: { map: [
+      { mark: "area", data: { from: "lp", filterBy: "$filter" }, area: "city", code: "city_code", fill: { median: "current_price" } },
+      { select: "toggle", as: "$filter" },
+    ] } },
+    { id: "b3", type: "spec", spec: { input: "table", from: "lp", filterBy: "$filter" } },
+  ],
+}, { connection: connect({ datasets: ["queria/reinfolib"] }) });
+```
+
+- Plots are drawn in Queria's look: marks are gray unless the spec colors them, and a mark followed by a `highlight` is purple, with what is not selected in gray.
+- `"ja-compact"` in a tick format writes 1.3万 and 2.5億; `"compact"` and `"percent"` follow the page's language.
+- `map` lists layers and interactors as a plot does: `area` colors areas by code (`area` is `prefecture`, `city` or `small_area`), `dot` places points by `lng` and `lat`, and `geo` draws a column of GeoJSON text. `fill` is a column or one aggregate such as `{"median": "price"}`. A value keeps its color while the rows are filtered. `{"select": "toggle", "as": "$name"}` selects the area or point clicked. Point layers of more than 20,000 rows are drawn with deck.gl (install `@deck.gl/core`, `@deck.gl/layers` and `@deck.gl/mapbox`), and layers of more than 200,000 are counted in a grid until the map is zoomed in.
+- `{"select": "click", "lng": "$lng", "lat": "$lat"}` in a `map` puts the point clicked into the Params `lng` and `lat` and shows it as a marker that can be dragged; with `"radius"` (meters, or a Param), a circle around it.
+- Data of type `compute` are made by a JavaScript function: `{"type": "compute", "fn": "isochrone", "args": {"lng": "$lng", "lat": "$lat", "minutes": 10}}` calls `functions.isochrone` of the options with the values of its args. Its rows become a table that specs and the SQL of other data read. When a Param in the args changes, the function runs again, the data whose SQL reads the table are made again, and every view queries again. A function is `{ columns: { name: "DOUBLE", ... }, run: async (args, { query }) => rows }`, and `query(sql)` runs SQL through the same connection.
+- Mosaic's `table` input is drawn as Queria's table.
+- `layout: "flow"` stacks the blocks; `layout: "grid"` places them on 12 columns by `place` (`x`, `y`, `w`, `h`, rows of 64px). Text blocks show their Markdown as plain text unless `text` draws it.
+- `renderSpec(el, spec, options)` draws one spec with its own `data` and `params`. In HTML, `<queria-doc datasets="..." src="doc.json">`; in React, `<Doc doc={doc} />`.
+
+### Recorded answers
+
+`record: true` keeps every query and its answer, with the version of each dataset (`await recorded()`), and `recorded` answers the same queries later without starting DuckDB, such as the first view of a page. Queries that were not recorded go to the connection. With a connection, the record is used only while every dataset is at the version it was recorded from; otherwise DuckDB draws the latest data. The tables of a document go to a schema named after its data, so the same document asks the same SQL on any page, and two documents on one page keep their tables apart. `q.arrow(sql)` returns a result as Arrow IPC bytes, and `queriaConnector`, `recordingConnector` and `replayConnector` are the Mosaic Connectors behind this.
+
+`specSvg(spec, { recorded, sources })` draws a spec with a plot as an SVG image on a solid background, with the sources and the Queria logo under it; `specPng` makes it a PNG in browsers. In Node, set up a DOM such as jsdom's first.
 
 ## HTML without a build step
 

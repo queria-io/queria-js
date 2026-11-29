@@ -1,0 +1,220 @@
+// Documents of version 3: Mosaic's data and params shared by blocks laid out in reading order or on a grid.
+import type { Connector, Param, Selection } from "@uwdata/mosaic-core";
+import type { Connection } from "../client.js";
+import { fontOf, toneOf, type Tone } from "../render/chart.js";
+import { queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
+import type { ComputeData, ComputeFn } from "./compute.js";
+import { hashOf, usedData } from "./theme.js";
+
+type Spec = Record<string, unknown>;
+
+/** Where a block sits on the 12 columns of the grid layout, in columns and rows of 64px. */
+export type Place = { x: number; y: number; w: number; h: number };
+
+type BlockBase = { id: string; title?: string; tab?: string; place?: Place };
+
+/** A block of a document: a Mosaic spec (a plot, an input, a map, a table or their concat), text, or an image. */
+export type DocBlock = BlockBase &
+  ({ type: "spec"; spec: Spec } | { type: "text"; markdown: string } | { type: "image"; src: string; alt: string; width?: number; height?: number });
+
+/** A document. `data` and `params` are Mosaic's, shared by every block. */
+export type Doc = {
+  version?: 3;
+  title?: string;
+  /** flow: blocks in reading order; grid: on 12 columns by `place` */
+  layout?: "flow" | "grid";
+  tabs?: { id: string; title: string }[];
+  /** Mosaic's data, and data computed by a function of `functions` */
+  data?: Record<string, ({ type: "table"; query: string } & Spec) | ComputeData>;
+  params?: Record<string, unknown>;
+  blocks: DocBlock[];
+};
+
+export type RenderDocOptions = {
+  /** Runs the SQL. Needed unless every query has a recorded answer. */
+  connection?: Pick<Connection, "arrow" | "sources">;
+  /**
+   * Recorded answers: queries are answered from them, and the others go to the connection. With a connection, they
+   * are used only when every dataset is still at the version they were recorded from.
+   */
+  recorded?: Recorded;
+  /** A Mosaic Connector of your own, used instead of the connection. */
+  connector?: Connector;
+  /** Keep every query and its answer, read back with `recorded()`. */
+  record?: boolean;
+  /** Light or dark colors. By default, dark when the element's text is light. */
+  theme?: Tone;
+  /** The language of numbers. By default the page's `lang`. */
+  locale?: string;
+  /** Draw a text block. By default the Markdown is shown as plain text. */
+  text?: (markdown: string, el: HTMLElement) => void;
+  /** Zoom maps with Ctrl and the wheel only, so the page scrolls past them. */
+  cooperativeGestures?: boolean;
+  /** The functions data of type "compute" call, by name */
+  functions?: Readonly<Record<string, ComputeFn>>;
+};
+
+export type RenderedDoc = {
+  /** The document's Params and Selections by name */
+  params: Map<string, Param<unknown> | Selection>;
+  /** Resolves once every query has been answered and the plots have drawn their results */
+  settled: () => Promise<void>;
+  /** The queries of the first view and their answers, with the versions of the datasets, when `record` is set */
+  recorded: () => Promise<Recorded>;
+  finalize: () => void;
+};
+
+/** Rows of the grid layout, in pixels */
+export const ROW_HEIGHT = 64;
+const GAP = 12;
+
+const div = (style = "", className = ""): HTMLDivElement => Object.assign(document.createElement("div"), { style, className });
+
+const SAFE_SRC = /^(https?:|data:image\/)/i;
+
+/** The block's frame and the element its content goes in. */
+const frame = (block: DocBlock, text: RenderDocOptions["text"]): { box: HTMLDivElement; body: HTMLDivElement } => {
+  const box = div("min-width:0", "queria-block");
+  box.dataset.block = block.id;
+  if (block.title) {
+    const h = Object.assign(document.createElement("h3"), { textContent: block.title, className: "queria-block-title" });
+    h.style.cssText = "margin:0 0 8px;font-size:15px;font-weight:600";
+    box.append(h);
+  }
+  const body = div("min-width:0");
+  box.append(body);
+  if (block.type === "text") {
+    if (text) text(block.markdown, body);
+    else Object.assign(body.style, { whiteSpace: "pre-line" }), (body.textContent = block.markdown);
+  } else if (block.type === "image" && SAFE_SRC.test(block.src)) {
+    const img = Object.assign(document.createElement("img"), { src: block.src, alt: block.alt, style: "max-width:100%" });
+    if (block.width) img.width = block.width;
+    if (block.height) img.height = block.height;
+    body.append(img);
+  }
+  return { box, body };
+};
+
+/** A spec sized to its slot: a plot or a map without a size takes the slot's width and, on the grid, its height. */
+const sized = (spec: Spec, width: number, height: number | null): Spec => {
+  if (Array.isArray(spec.plot) || Array.isArray(spec.map) || spec.input === "table")
+    return {
+      ...(width > 0 && Array.isArray(spec.plot) && { width }),
+      ...(height !== null && { height }),
+      ...spec,
+    };
+  return spec;
+};
+
+/** Lay out the blocks: in reading order (flow) or on 12 columns (grid). Tabs show the blocks of one tab at a time. */
+const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
+  const grid = doc.layout === "grid";
+  const root = div("display:flex;flex-direction:column;gap:16px", `queria-doc queria-doc-${grid ? "grid" : "flow"}`);
+  el.replaceChildren(root);
+  const frames = doc.blocks.map((b) => ({ block: b, ...frame(b, text) }));
+  const tabs = doc.tabs ?? [];
+  const panes = new Map<string | undefined, HTMLDivElement>();
+  const pane = (tab: string | undefined): HTMLDivElement => {
+    let p = panes.get(tab);
+    if (!p) {
+      p = grid
+        ? div(`display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:${ROW_HEIGHT}px;gap:${GAP}px`)
+        : div("display:flex;flex-direction:column;gap:24px");
+      panes.set(tab, p);
+      root.append(p);
+    }
+    return p;
+  };
+  if (tabs.length > 0) {
+    const bar = div("display:flex;gap:4px;border-bottom:1px solid currentColor", "queria-tabs");
+    root.prepend(bar);
+    const show = (id: string) => {
+      panes.forEach((p, tab) => (p.style.display = tab === undefined || tab === id ? (grid ? "grid" : "flex") : "none"));
+      [...bar.children].forEach((b) => b.setAttribute("aria-selected", String((b as HTMLElement).dataset.tab === id)));
+    };
+    tabs.forEach((t) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: t.title, style: "padding:6px 10px;background:none;border:0;cursor:pointer;color:inherit" });
+      b.dataset.tab = t.id;
+      b.setAttribute("role", "tab");
+      b.onclick = () => show(t.id);
+      bar.append(b);
+    });
+    tabs.forEach((t) => pane(t.id));
+    queueMicrotask(() => show(tabs[0].id));
+  }
+  frames.forEach(({ block, box }) => {
+    const p = pane(tabs.length > 0 ? (block.tab ?? tabs[0].id) : undefined);
+    if (grid && block.place) {
+      const { x, y, w, h } = block.place;
+      box.style.gridColumn = `${x + 1} / span ${w}`;
+      box.style.gridRow = `${y + 1} / span ${h}`;
+    }
+    p.append(box);
+  });
+  return frames;
+};
+
+/**
+ * Draw a document into an element. Its data become tables in DuckDB once, and its blocks are drawn by one Mosaic
+ * coordinator, so a selection in one block filters the others. With `recorded`, recorded queries are answered without
+ * DuckDB; the others go to the connection.
+ */
+export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOptions = {}): Promise<RenderedDoc> => {
+  const style = getComputedStyle(el);
+  const tone = options.theme ?? toneOf(style.color);
+  const font = fontOf(style.fontFamily) ?? "system-ui, sans-serif";
+  const locale = options.locale ?? (el.closest("[lang]")?.getAttribute("lang") || undefined);
+  const frames = layout(el, doc, options.text);
+  const root = el.firstElementChild;
+  const specs = frames.filter((f): f is typeof f & { block: { type: "spec"; spec: Spec } } => f.block.type === "spec");
+  // Measured before the first await: the tabs other than the first are hidden after it, and have no width.
+  const targets = specs.map(({ block, body }) => {
+    const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
+    return { el: body, spec: sized(block.spec, body.clientWidth, height) };
+  });
+  const data = doc.data ?? {};
+  // The params are part of the name: two documents with the same data but other values compute tables of their own.
+  const schema = `q_${hashOf(JSON.stringify([usedData(data, specs.map((f) => f.block.spec)), doc.params ?? {}]))}`;
+  const live = options.connector ?? (options.connection ? queriaConnector(options.connection, { schema }) : undefined);
+  const versions = async () => versionsOf((await options.connection?.sources()) ?? []);
+  const fresh = options.recorded && options.connection ? sameVersions(options.recorded.versions, await versions()) : true;
+  const replay = options.recorded && fresh ? replayConnector(options.recorded.answers, { fallback: live }) : undefined;
+  const base = replay ?? live;
+  if (!base) throw new Error("renderDoc needs a connection, a connector or recorded answers");
+  const recorder = options.record ? recordingConnector(base) : undefined;
+  const connector = recorder ?? base;
+  const { drawSpecs } = await import("./render.js");
+  const drawn = await drawSpecs(targets, data, doc.params ?? {}, {
+    connector,
+    schema,
+    tone,
+    font,
+    locale,
+    cooperativeGestures: options.cooperativeGestures,
+    functions: options.functions,
+    // Recorded answers are of the first view: once computed data change, the queries go to DuckDB.
+    onCompute: () => {
+      replay?.live();
+      recorder?.stop();
+    },
+  });
+  return {
+    params: drawn.params,
+    settled: drawn.settled,
+    recorded: async () => ({ versions: await versions(), answers: { ...recorder?.answers } }),
+    finalize: () => {
+      drawn.finalize();
+      // Another document may have been drawn into the element since: leave it there.
+      if (root !== null && root.parentNode === el) el.replaceChildren();
+    },
+  };
+};
+
+/**
+ * Draw one Mosaic spec with its own data and params, such as a result shown by an AI chat. Same as renderDoc with
+ * one block.
+ */
+export const renderSpec = (el: HTMLElement, spec: Spec, options: RenderDocOptions = {}): Promise<RenderedDoc> => {
+  const { data, params, meta: _meta, ...view } = spec;
+  return renderDoc(el, { data: (data ?? {}) as Doc["data"], params: (params ?? {}) as Doc["params"], blocks: [{ id: "spec", type: "spec", spec: view }] }, options);
+};
