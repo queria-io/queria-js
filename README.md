@@ -126,11 +126,9 @@ Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), do
 
 ## Tables
 
-```html
-<queria-table datasets="queria/e_stat" sql="SELECT ..."></queria-table>
-```
+A table is Mosaic's table input in a document: `{"input": "table", "from": "lp"}`, with Mosaic's options (`columns`, `filterBy`, `height`, `width`, `align`, `format`, `as`). Rows are fetched as they scroll into view, and a click on a column header sorts by that column (again for descending).
 
-Shows up to 100 rows (`limit` changes it). In React, `<Table sql={sql} />`; in JavaScript, `renderTable(el, rows)`. In React and JavaScript, `columns` sets the columns and their order, and `nullText` sets the text shown for NULL (empty by default). Numbers are shown with every decimal digit, and very small or large ones keep their exponent (`1e-7`). Integers are grouped from 10,000, except in columns named as codes, IDs or dates (`lg_code`, `year`, `yyyymm`, `市区町村コード`). Columns holding only numbers are aligned right; in JavaScript, `right` names more columns to align right, such as DECIMAL values passed as text. The height is the CSS variable `--queria-table-height` (400px by default); the header stays in view while the rows scroll. Every value stays on one line: text longer than `--queria-table-cell-width` (24em by default) ends with an ellipsis, and http and https addresses are links that open in a new tab and show their full address on hover. Drag the right edge of a column header to change the width of the column; double-click it to return the column to its own width. Clicking a cell outlines it and shows its column name and full value in a popover beside it, with a button that copies the value; a click outside, Esc or a scroll closes it. The labels are Japanese when the page or an enclosing element has `lang="ja"`, and `--queria-table-selected` is the outline of the selected cell. Every other row is shaded. The colors follow the page's text color and color scheme; `--queria-table-border`, `--queria-table-muted` (NULL and the row count), `--queria-table-header-background`, `--queria-table-stripe` (the shaded rows) and `--queria-table-link` change them, and `--queria-table-font` changes the font.
+Numbers are shown with every decimal digit, and very small or large ones keep their exponent (`1e-7`). Integers are grouped from 10,000, except in columns named as codes, IDs or dates (`lg_code`, `year`, `yyyymm`, `市区町村コード`). Dates are written in ISO 8601, and http and https addresses are links that open in a new tab. Every value stays on one line; text longer than `--queria-table-cell-width` (24em by default) ends with an ellipsis. Every other row is shaded. The colors follow the page's text color; `--queria-table-border`, `--queria-table-muted`, `--queria-table-header-background`, `--queria-table-stripe` and `--queria-table-link` change them, `--queria-table-font` changes the font, and `--queria-table-null` (a CSS string such as `"NULL"`, empty by default) is the text shown for NULL.
 
 ## Numbers
 
@@ -165,7 +163,7 @@ Pages with a Content Security Policy, such as apps inside AI chats, must allow t
 - `style-src`: `https://cdn.jsdelivr.net` (maplibre-gl's CSS, for maps)
 - `img-src`: `data:` and `blob:` (for maps)
 
-Where the page cannot reach these hosts at all, get the rows elsewhere (for example from Queria's MCP server) and draw them without SQL: `renderChart(el, spec, rows)`, `renderTable(el, rows)`, or `<queria-chart rows='[...]'>`. Declare the datasets the rows came from in `datasets` so their sources are shown.
+Where the page cannot reach these hosts at all, get the rows elsewhere (for example from Queria's MCP server) and draw them without SQL: `renderChart(el, spec, rows)` or `<queria-chart rows='[...]'>`. Declare the datasets the rows came from in `datasets` so their sources are shown.
 
 ## License
 

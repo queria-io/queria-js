@@ -1,48 +1,96 @@
-// Mosaic's table input ({"input": "table", "from", "filterBy", ...}) drawn as Queria's table.
-import { MosaicClient, type Selection } from "@uwdata/mosaic-core";
-import { column, Query, type FilterExpr } from "@uwdata/mosaic-sql";
-import { renderTable } from "../render/table.js";
+// Mosaic's table input with Queria's cell text and stylesheet. Rows are fetched as they scroll into view (LIMIT and
+// OFFSET) and a click on a header sorts by its column (ORDER BY): both are Mosaic's.
+import type { MosaicClient } from "@uwdata/mosaic-core";
+import { Table } from "@uwdata/mosaic-inputs";
 
-export type TableInputOptions = {
-  from: string;
-  filterBy?: Selection;
-  /** Columns in the order shown. By default every column. */
-  columns?: string[];
-  /** Height in pixels. By default the CSS variable --queria-table-height (400px). */
-  height?: number;
-  /** Rows shown at most. 100 by default. */
-  limit?: number;
+// The last word of a column name that holds codes, IDs or dates written as integers (13101, 202401).
+const CODE_WORDS = new Set(["code", "cd", "id", "no", "year", "yyyy", "month", "ym", "yyyymm", "ymd", "yyyymmdd", "fy", "nendo", "date"]);
+
+/**
+ * Whether a column holds codes, IDs or dates rather than quantities, by its name: the last word is one of
+ * code, id, no, year, month, ym, yyyymm, date and the like (lg_code, survey_year, cityCode), or the name ends in
+ * コード, 番号, 年月, 年度 or ID, or is 年 or 月. Integers in these columns are written without digit grouping.
+ */
+export const isCodeColumn = (name: string): boolean =>
+  /(コード|番号|年月日?|年度|ID)$|^[年月]$/.test(name) ||
+  CODE_WORDS.has(name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").split(/[_\s.-]+/).pop()?.toLowerCase() ?? "");
+
+const bigintSafe = (_: string, x: unknown) => (typeof x === "bigint" ? x.toString() : x);
+
+// Every digit of the shortest text that reads back as the same number, grouped in the locale. Numbers that
+// JavaScript writes with an exponent (under 1e-6, 1e21 and over) keep it, as do ones with more decimals than Intl
+// takes.
+const numberText = (v: number, grouping: boolean): string => {
+  const plain = String(v);
+  const decimals = plain.split(".")[1]?.length ?? 0;
+  return /[eE]|NaN|Infinity/.test(plain) || decimals > 20
+    ? plain
+    : v.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: grouping });
 };
 
-class TableClient extends MosaicClient {
-  readonly element = Object.assign(document.createElement("div"), { className: "queria-table" });
-  private shown: { finalize: () => void } | null = null;
+// A date at midnight UTC as its day, other times in ISO 8601.
+const dateText = (d: Date): string => {
+  const iso = d.toISOString();
+  return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso.replace(".000Z", "Z");
+};
 
-  constructor(readonly options: TableInputOptions) {
-    super(options.filterBy);
-    if (options.height) this.element.style.setProperty("--queria-table-height", `${options.height}px`);
-  }
+/**
+ * A cell's text: numbers with every digit and with digit grouping, dates in ISO 8601, objects as JSON, NULL as empty.
+ * Integers under 10,000 are not grouped, so years read as written; pass grouping false for a column of codes
+ * (see isCodeColumn).
+ */
+export const cellText = (v: unknown, grouping = true): string =>
+  v === null || v === undefined
+    ? ""
+    : typeof v === "number"
+      ? numberText(v, grouping && !(Number.isInteger(v) && Math.abs(v) < 10000))
+      : typeof v === "bigint"
+        ? v.toLocaleString(undefined, { useGrouping: grouping && (v >= 10000n || v <= -10000n) })
+        : v instanceof Date
+          ? dateText(v)
+          : typeof v === "object" ? JSON.stringify(v, bigintSafe) : String(v);
 
-  query(filter: FilterExpr | null = []): Query {
-    const { from, columns, limit = 100 } = this.options;
-    return Query.from(from)
-      .select(columns ? Object.fromEntries(columns.map((c) => [c, column(c)])) : "*")
-      .where(filter ?? [])
-      .limit(limit);
-  }
+/** Whether a value is a web address that a cell shows as a link: http or https, with no spaces. */
+export const isLink = (v: unknown): v is string => typeof v === "string" && /^https?:\/\/\S+$/i.test(v);
 
-  queryResult(data: unknown): this {
-    const rows = (data as { toArray(): Record<string, unknown>[] }).toArray();
-    this.shown?.finalize();
-    this.element.replaceChildren();
-    this.shown = renderTable(this.element, rows, { columns: this.options.columns, limit: this.options.limit });
-    return this;
-  }
-}
+const link = (url: string): HTMLElement =>
+  Object.assign(document.createElement("a"), { href: url, textContent: url, title: url, target: "_blank", rel: "noopener noreferrer" });
 
-/** The element of a table that shows the rows of `from` the selection lets through. */
-export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, options: TableInputOptions): HTMLElement => {
-  const client = new TableClient(options);
-  coordinator.connect(client);
-  return client.element;
+/** The options of Mosaic's table input, as a spec writes them */
+export type TableOptions = NonNullable<ConstructorParameters<typeof Table>[0]>;
+
+const cellOf = (column: string) => {
+  const grouping = !isCodeColumn(column);
+  return (v: unknown): string | HTMLElement => (isLink(v) ? link(v) : cellText(v, grouping));
+};
+
+/** Mosaic's format for every column by its name: Mosaic asks `column in format`, then takes `format[column]`. */
+const format = new Proxy({} as Record<string, (v: unknown) => string | HTMLElement>, {
+  has: () => true,
+  get: (_, column) => cellOf(String(column)),
+});
+
+const muted = "var(--queria-table-muted,color-mix(in srgb,currentColor 55%,transparent))";
+const STYLE = `
+.queria-table{font:var(--queria-table-font,14px/1.5 system-ui,sans-serif)}
+.queria-table table{border-collapse:separate;border-spacing:0}
+.queria-table th,.queria-table td{box-sizing:border-box;padding:6px 12px;border-bottom:1px solid var(--queria-table-border,color-mix(in srgb,currentColor 15%,transparent));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:var(--queria-table-cell-width,24em);vertical-align:top}
+.queria-table th{position:sticky;top:0;z-index:1;font-weight:600;text-align:left;cursor:pointer;background:var(--queria-table-header-background,Canvas)}
+.queria-table th>span{color:${muted}}
+.queria-table tbody tr:nth-child(even){background:var(--queria-table-stripe,color-mix(in srgb,currentColor 4%,transparent))}
+.queria-table td:empty::after{content:var(--queria-table-null,"");color:${muted}}
+.queria-table a{color:var(--queria-table-link,LinkText)}`;
+
+/**
+ * Mosaic's table input ({"input": "table", "from", ...}) with Queria's look. Numbers keep every decimal digit and are
+ * grouped from 10,000, except in columns named as codes, IDs or dates (isCodeColumn); http and https addresses are
+ * links. The colors follow the page; --queria-table-border, --queria-table-muted, --queria-table-header-background,
+ * --queria-table-stripe and --queria-table-link change them, --queria-table-font the font, --queria-table-null the
+ * text of NULL (a CSS string, empty by default) and --queria-table-cell-width the widest a cell gets (24em).
+ */
+export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, options: TableOptions): HTMLElement => {
+  const element = Object.assign(document.createElement("div"), { className: "queria-table" });
+  element.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
+  coordinator.connect(new Table({ format, ...options, element }));
+  return element;
 };

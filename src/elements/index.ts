@@ -7,7 +7,6 @@ import type { Dataset } from "../client.js";
 import { renderMap } from "../render/data-map.js";
 import { esc } from "../render/escape.js";
 import { renderKpi } from "../render/kpi.js";
-import { renderTable } from "../render/table.js";
 import { poweredByHtml } from "../render/poweredBy.js";
 import { renderDoc } from "../mosaic/doc.js";
 
@@ -163,15 +162,6 @@ export class QueriaMap extends dataElement("layer", ["theme", "map-style", "coop
 }) {}
 
 /**
- * <queria-table datasets="queria/e_stat" sql="...">
- * Runs the SQL and shows the rows as a table, followed by the sources. `rows`, `api-url` work as on <queria-chart>;
- * `limit` sets the rows shown (100 by default).
- */
-export class QueriaTable extends dataElement(null, ["limit"], "<div></div>", async (box, rows, attr) =>
-  renderTable(box, rows, { limit: Number(attr("limit") ?? 100) || 100 }),
-) {}
-
-/**
  * <queria-kpi datasets="queria/e_stat" sql="..." value="population" label="人口" unit="人">
  * Runs the SQL and shows the `value` column of the last row large, with its change from the row before it, followed by
  * the sources. `compare` names a column of the last row to compare with instead; `compare-label` replaces "前年比";
@@ -250,7 +240,7 @@ export class QueriaDoc extends HTMLElement {
   }
 }
 
-const elements = { "queria-doc": QueriaDoc, "queria-chart": QueriaChart, "queria-map": QueriaMap, "queria-table": QueriaTable, "queria-kpi": QueriaKpi, "queria-powered-by": QueriaPoweredBy };
+const elements = { "queria-doc": QueriaDoc, "queria-chart": QueriaChart, "queria-map": QueriaMap, "queria-kpi": QueriaKpi, "queria-powered-by": QueriaPoweredBy };
 
 /** Register the custom elements. Safe to call more than once. */
 export const defineElements = (): void =>
@@ -260,7 +250,6 @@ declare global {
   interface HTMLElementTagNameMap {
     "queria-chart": QueriaChart;
     "queria-map": QueriaMap;
-    "queria-table": QueriaTable;
     "queria-kpi": QueriaKpi;
     "queria-doc": QueriaDoc;
     "queria-powered-by": QueriaPoweredBy;

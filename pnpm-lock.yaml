@@ -17,6 +17,9 @@ importers:
       '@uwdata/mosaic-core':
         specifier: 0.35.1
         version: 0.35.1
+      '@uwdata/mosaic-inputs':
+        specifier: 0.35.1
+        version: 0.35.1
       '@uwdata/mosaic-plot':
         specifier: 0.35.1
         version: 0.35.1

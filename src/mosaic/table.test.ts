@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import { Table } from "@uwdata/mosaic-inputs";
+import type { MosaicClient } from "@uwdata/mosaic-core";
+import { cellText, isCodeColumn, isLink, queriaTable } from "./table.js";
+
+describe("cellText", () => {
+  it("groups digits, writes objects as JSON and NULL as empty", () => {
+    expect(cellText(1234567)).toBe((1234567).toLocaleString());
+    expect(cellText({ a: [1], b: 2n })).toBe('{"a":[1],"b":"2"}');
+    expect(cellText(2020)).toBe("2020");
+    expect(cellText(null)).toBe("");
+    expect(cellText("x")).toBe("x");
+  });
+
+  it("keeps every decimal digit", () => {
+    expect(cellText(0.0004)).toBe("0.0004");
+    expect(cellText(1 / 3)).toBe("0.3333333333333333");
+    expect(cellText(1234567.891)).toBe((1234567).toLocaleString() + ".891");
+  });
+
+  it("keeps the exponent of very small and very large numbers", () => {
+    expect(cellText(1e-7)).toBe("1e-7");
+    expect(cellText(1.5e21)).toBe("1.5e+21");
+  });
+
+  it("writes bigints with every digit, and does not group codes", () => {
+    expect(cellText(12345678901234567890n)).toBe((12345678901234567890n).toLocaleString());
+    expect(cellText(202401, false)).toBe("202401");
+    expect(cellText(13101n, false)).toBe("13101");
+  });
+
+  it("writes dates in ISO 8601, a day without its time", () => {
+    expect(cellText(new Date(Date.UTC(2024, 0, 31)))).toBe("2024-01-31");
+    expect(cellText(new Date(Date.UTC(2024, 0, 31, 9, 30)))).toBe("2024-01-31T09:30:00Z");
+  });
+});
+
+it("reads codes, IDs and dates from the column name", () => {
+  const codes = ["lg_code", "survey_year", "cityCode", "yyyymm", "id", "年月", "市区町村コード", "年", "年度"];
+  const quantities = ["population", "count", "code_count", "2020年", "人口", "average"];
+  expect(codes.filter(isCodeColumn)).toEqual(codes);
+  expect(quantities.filter(isCodeColumn)).toEqual([]);
+});
+
+it("takes http and https addresses without spaces as links", () => {
+  const links = ["https://gikai.team-mir.ai/bills/1", "http://example.com"];
+  const others = ["gikai.team-mir.ai", "https://a b", "ftp://example.com", "see https://example.com", 1, null];
+  expect(links.filter(isLink)).toEqual(links);
+  expect(others.filter(isLink)).toEqual([]);
+});
+
+it("is Mosaic's table input with Queria's text for each column", () => {
+  const clients: MosaicClient[] = [];
+  const el = queriaTable({ connect: (c) => clients.push(c) }, { from: "t" });
+  const table = clients[0];
+  expect(table).toBeInstanceOf(Table);
+  expect(el.className).toBe("queria-table");
+  const format = (table as unknown as { format: Record<string, (v: unknown) => unknown> }).format;
+  expect("lg_code" in format).toBe(true);
+  expect(format.lg_code(13101)).toBe("13101");
+  expect(format.population(13101)).toBe((13101).toLocaleString());
+  const a = format.url("https://example.com/a");
+  expect(a).toBeInstanceOf(HTMLAnchorElement);
+});

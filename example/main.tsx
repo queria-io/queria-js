@@ -3,7 +3,7 @@ import maplibregl from "maplibre-gl";
 import { Protocol } from "pmtiles";
 import { createRoot } from "react-dom/client";
 import "../src/elements/define.js";
-import { Chart, DataMap, Kpi, QueriaProvider, Table } from "../src/react/index.js";
+import { Chart, DataMap, Doc, Kpi, QueriaProvider } from "../src/react/index.js";
 
 // Until Queria's map style is published, read the boundary tiles as PMTiles (see style.json).
 maplibregl.addProtocol("pmtiles", new Protocol().tile);
@@ -28,7 +28,7 @@ createRoot(document.getElementById("root")!).render(
   <QueriaProvider datasets={["queria/e_stat"]} apiUrl="">
     <Kpi sql={sql} value="population" label="人口" unit="人" />
     <Chart sql={sql} spec={spec} saveImage />
-    <Table sql={sql} />
+    <Doc doc={{ version: 3, layout: "flow", data: { pop: { type: "table", query: sql } }, blocks: [{ id: "t", type: "spec", spec: { input: "table", from: "pop", height: 300 } }] }} />
     <DataMap sql={tokyo} layer={{ area: "city", code: "lg_code", color: "population", label: "lg_code" }} style="/style.json" />
   </QueriaProvider>,
 );
