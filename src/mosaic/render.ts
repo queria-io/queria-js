@@ -51,7 +51,7 @@ export const drawSpecs = async (
 ): Promise<Drawn> => {
   const coordinator = new Coordinator(options.connector, { logger: null, preagg: { schema: options.schema } });
   const active = new Map<string, Param<unknown> | Selection>();
-  const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [], pending: new Set() };
+  const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [], pending: new Set(), functions: options.functions };
   const api = createAPIContext({
     coordinator,
     extensions: {
