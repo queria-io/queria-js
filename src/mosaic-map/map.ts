@@ -14,7 +14,8 @@ type Value = string | number | boolean | null | Record<string, unknown> | unknow
 /** A mark of the map. Values written "$name" are Params or Selections of the document. */
 export type MapMark = {
   mark: "area" | "dot" | "geo" | "arrow" | "grid";
-  data: { from: string; filterBy?: string | Selection };
+  /** A table of the document, or the rows themselves, as in Plot's marks. Rows are drawn as they are, with no SQL: `filter` and aggregates do not apply to them. */
+  data: { from: string; filterBy?: string | Selection } | Record<string, unknown>[];
   /** area: the level of the area codes and their column */
   area?: AreaLevel;
   code?: string;
@@ -25,7 +26,7 @@ export type MapMark = {
   minZoom?: number;
   /** grid: drawn below this zoom. The grid counts the points in view in squares of Japan's grid square codes. */
   maxZoom?: number;
-  /** geo: a column of GeoJSON text */
+  /** geo: a column of GeoJSON text or objects */
   geometry?: string;
   /** arrow: the longitude and latitude columns of where it starts (x1, y1) and ends (x2, y2), as in Plot's arrow */
   x1?: string;
@@ -50,14 +51,14 @@ export type MapMark = {
 
 /**
  * An interactor. `toggle` acts on the mark before it: it selects the area or point clicked, and clears it on a second
- * click. `click` puts the point clicked into the Params `lng` and `lat`, and shows it as a marker that can be dragged;
+ * click; with `columns`, it selects the clicked row's values of those columns, which a "geo" mark needs. `click` puts the point clicked into the Params `lng` and `lat`, and shows it as a marker that can be dragged;
  * with `radius` (meters, a number or a Param), a circle around it. With `as` and `columns` (the longitude and latitude
  * columns), the rows inside the circle are selected. With `search` (the name of a function of `functions`), a search
  * box finds places: the function gets {q} and returns rows of `label`, `lng` and `lat`. `extent` selects the rows in
  * view, by `columns` or the longitude and latitude columns of the first mark that has them.
  */
 export type MapInteractor =
-  | { select: "toggle"; as: string | Selection }
+  | { select: "toggle"; as: string | Selection; columns?: string[] }
   | { select: "extent"; as: string | Selection; columns?: [string, string] }
   | { select: "click"; lng: string; lat: string; radius?: number | string; as?: string | Selection; columns?: [string, string]; search?: string };
 
@@ -244,6 +245,10 @@ class LayerClient extends MosaicClient {
   domain: unknown[] | undefined;
   /** The rows drawn, for the selection of a clicked point */
   rows: Record<string, unknown>[] = [];
+  /** The columns a toggle after the mark selects: the query reads them too, so the rows drawn have them. */
+  keys: string[] = [];
+  /** The result deck.gl drew, for the values of a clicked dot */
+  private points: ArrowTable | null = null;
   private deck: DeckPoints | null = null;
   /** Whether the last result had no rows */
   private empty = false;
@@ -257,16 +262,23 @@ class LayerClient extends MosaicClient {
     readonly index: number,
     readonly mark: MapMark,
   ) {
-    super(resolve(view.ctx, mark.data.filterBy, () => Selection.intersect()));
+    super(Array.isArray(mark.data) ? undefined : resolve(view.ctx, mark.data.filterBy, () => Selection.intersect()));
     this.id = `queria-map-${index}`;
   }
 
   /** The SQL with the Params it names written in. A change of one of them queries again. */
   private params = (sql: string): string => writeParams(sql, this.view.ctx.params, this.watched, () => this.requestUpdate());
 
+  /** The table the mark queries */
+  get from(): string {
+    const { data } = this.mark;
+    if (Array.isArray(data)) throw new Error("A mark of rows has no table to query");
+    return data.from;
+  }
+
   /** The grid and the dots with a minZoom query the rows in view, again whenever the map moves. */
   get inView(): boolean {
-    return this.mark.mark === "grid" || (this.mark.mark === "dot" && this.mark.minZoom !== undefined);
+    return !Array.isArray(this.mark.data) && (this.mark.mark === "grid" || (this.mark.mark === "dot" && this.mark.minZoom !== undefined));
   }
 
   async prepare(): Promise<void> {
@@ -278,7 +290,7 @@ class LayerClient extends MosaicClient {
     if (name !== undefined && m.mark !== "grid" && (!this.inView || typeof m.fill === "string")) {
       // A mark the query cannot be made for reports it when it queries: the domain then comes from the first result.
       try {
-        const q = this.inView ? Query.from(m.data.from).select({ [name]: column(name) }).distinct() : this.query([]);
+        const q = this.inView ? Query.from(this.from).select({ [name]: column(name) }).distinct() : this.query([]);
         this.domain = domainOf(Array.from((await this.coordinator.query(q)).getChild(name)?.toArray() ?? []));
       } catch {
         this.domain = undefined;
@@ -287,7 +299,7 @@ class LayerClient extends MosaicClient {
     if (!this.inView) return;
     const { lng, lat } = m as MapMark & { lng: string; lat: string };
     // The camera is fitted to every point first, since what is queried follows it.
-    const q = Query.from(m.data.from).select({ w: min(lng), s: min(lat), e: max(lng), n: max(lat) });
+    const q = Query.from(this.from).select({ w: min(lng), s: min(lat), e: max(lng), n: max(lat) });
     const [r] = (await this.coordinator.query(q)).toArray() as { w: number | null; s: number; e: number; n: number }[];
     const map = await this.view.ready;
     if (r && r.w !== null) this.view.fit([r.w, r.s, r.e, r.n], true);
@@ -302,7 +314,7 @@ class LayerClient extends MosaicClient {
     const extra = [m.label, ...(m.popup ?? [])].filter((c): c is string => typeof c === "string");
     if (m.mark === "area") {
       if (!m.code || !m.area) throw new Error('An "area" mark needs "area" and "code"');
-      return Query.from(m.data.from)
+      return Query.from(this.from)
         .select({
           [m.code]: column(m.code),
           ...(fill && fillName && { [fillName]: fill.aggregate ? fill.expr : max(fillName) }),
@@ -311,15 +323,15 @@ class LayerClient extends MosaicClient {
         .where(where)
         .groupby(m.code);
     }
-    const plain = Object.fromEntries([...(fillName && fill && !fill.aggregate ? [fillName] : []), ...extra].map((c) => [c, column(c)]));
+    const plain = Object.fromEntries([...(fillName && fill && !fill.aggregate ? [fillName] : []), ...extra, ...this.keys].map((c) => [c, column(c)]));
     if (m.mark === "arrow") {
       const ends = [m.x1, m.y1, m.x2, m.y2];
       if (!ends.every((c): c is string => typeof c === "string")) throw new Error('An "arrow" mark needs "x1", "y1", "x2" and "y2"');
-      return Query.from(m.data.from).select({ ...Object.fromEntries(ends.map((c) => [c, column(c)])), ...plain }).where(where);
+      return Query.from(this.from).select({ ...Object.fromEntries(ends.map((c) => [c, column(c)])), ...plain }).where(where);
     }
     if (m.mark === "geo") {
       if (!m.geometry) throw new Error('A "geo" mark needs "geometry"');
-      return Query.from(m.data.from).select({ [m.geometry]: column(m.geometry), ...plain }).where(where);
+      return Query.from(this.from).select({ [m.geometry]: column(m.geometry), ...plain }).where(where);
     }
     if (!m.lng || !m.lat) throw new Error(`A "${m.mark}" mark needs "lng" and "lat"`);
     const zoom = this.view.zoom();
@@ -332,12 +344,12 @@ class LayerClient extends MosaicClient {
     ];
     if (m.mark === "grid") {
       const [dy, dx] = meshOf(zoom);
-      return Query.from(m.data.from)
+      return Query.from(this.from)
         .select({ iy: verbatim(`floor(${quote(m.lat)} / ${dy})`), ix: verbatim(`floor(${quote(m.lng)} / ${dx})`), count: count(), dy: verbatim(String(dy)), dx: verbatim(String(dx)) })
         .where([...where, ...inView])
         .groupby("iy", "ix");
     }
-    return Query.from(m.data.from)
+    return Query.from(this.from)
       .select({ [m.lng]: column(m.lng), [m.lat]: column(m.lat), ...plain })
       .where([...where, ...inView]);
   }
@@ -388,6 +400,8 @@ class LayerClient extends MosaicClient {
       if (this.domain === undefined && name !== undefined && table.numRows > 0) this.domain = domainOf(Array.from(table.getChild(name)?.toArray() ?? []));
       this.deck ??= new DeckPoints(map, this.id);
       this.added = await this.deck.draw(table, this.layer() as DotLayer, { index: this.index, locale: this.view.ctx.locale });
+      // Set once deck.gl draws the table: until then, a picked index is of the points drawn before.
+      this.points = table;
       this.view.drawLegend();
       if (!this.inView) this.view.fit(boundsOf(table, m.lng as string, m.lat as string));
       return;
@@ -422,6 +436,13 @@ class LayerClient extends MosaicClient {
   /** The position of the point drawn by deck.gl under the pixel, if any */
   pick(point: { x: number; y: number }): [number, number] | null {
     return this.deck?.pick(point) ?? null;
+  }
+
+  /** The values of `columns` in the row of the point drawn by deck.gl under the pixel, if any */
+  pickValues(point: { x: number; y: number }, columns: string[]): unknown[] | null {
+    const i = this.deck?.pickIndex(point) ?? null;
+    const table = this.points;
+    return i === null || !table ? null : columns.map((c) => table.getChild(c)?.at(i));
   }
 
   legend(): AddedMapLayer[] {
@@ -461,10 +482,23 @@ const boundsOf = (table: ArrowTable, lngCol: string, latCol: string): [number, n
   return w <= e ? [w, s, e, n] : null;
 };
 
+/** Rows read like a query's result */
+export const rowsTable = (rows: Record<string, unknown>[]): ArrowTable => ({
+  numRows: rows.length,
+  toArray: () => rows,
+  getChild: (name) => ({ toArray: () => rows.map((r) => r[name]), at: (i) => rows[i]?.[name] }),
+});
+
+/** The marks under the pointer that a toggle can select, by map */
+const hovering = new WeakMap<MapLibreMap, Set<string>>();
+
 /** Toggle the area or point clicked in the selection. The selected area is outlined in purple. */
-const toggle = async (client: LayerClient, selection: Selection): Promise<void> => {
-  const map = await client.view.ready;
+const toggle = async (client: LayerClient, selection: Selection, columns?: string[]): Promise<void> => {
   const m = client.mark;
+  // The squares of a grid are counts, not rows: there is no row to select.
+  if (m.mark === "grid") throw new Error('A "toggle" cannot follow a "grid" mark');
+  if (m.mark !== "area" && !columns && (!m.lng || !m.lat)) throw new Error(`A "toggle" after a "${m.mark}" mark needs "columns"`);
+  const map = await client.view.ready;
   const outline = `${client.id}-selected`;
   if (m.mark === "area") {
     map.addLayer({
@@ -477,22 +511,57 @@ const toggle = async (client: LayerClient, selection: Selection): Promise<void> 
     });
   }
   let selected: string | null = null;
+  // The mark is not filtered by its own click in a crossfilter selection.
+  const clients = new Set([client]);
+  // Selection.reset() clears what was clicked, such as when a page closes what it showed for it.
+  const source = {
+    reset: () => {
+      selected = null;
+      if (m.mark === "area") map.setFilter(outline, ["==", ["get", "code"], ""]);
+    },
+  };
+  // A "geo" mark draws lines and arrowheads in layers of their own: a click on them selects the row too.
+  const featureAt = (point: { x: number; y: number }) => {
+    const layers = [client.id, `${client.id}-line`, `${client.id}-head`, `${client.id}-point`].filter((id) => map.getLayer(id));
+    return layers.length ? map.queryRenderedFeatures([point.x, point.y], { layers })[0] : undefined;
+  };
+  // What can be clicked shows the pointer. Each toggle of the map reports its own mark, so one does not clear another's.
+  const hovered = hovering.get(map) ?? new Set<string>();
+  hovering.set(map, hovered);
+  // Looked up once a frame, however often the mouse moves: picking deck.gl's points reads back from the GPU.
+  let moved: { point: { x: number; y: number }; buttons: number } | null = null;
+  map.on("mousemove", (e) => {
+    const first = moved === null;
+    moved = { point: e.point, buttons: e.originalEvent.buttons };
+    if (!first) return;
+    requestAnimationFrame(() => {
+      const at = moved;
+      moved = null;
+      if (!at) return;
+      if (featureAt(at.point) || client.pick(at.point)) hovered.add(client.id);
+      else hovered.delete(client.id);
+      // While the map is dragged, MapLibre's own cursor shows.
+      map.getCanvas().style.cursor = hovered.size > 0 && at.buttons === 0 ? "pointer" : "";
+    });
+  });
   map.on("click", (e) => {
-    const layers = [client.id, `${client.id}-point`].filter((id) => map.getLayer(id));
-    const f = layers.length ? map.queryRenderedFeatures(e.point, { layers })[0] : undefined;
+    const f = featureAt(e.point);
+    // A click that hits nothing of this mark, while it has nothing selected, leaves the selection to the other toggles.
+    if (!f && selected === null && !client.pick(e.point)) return;
     if (m.mark === "area") {
       const tile = f ? String(f.properties.code) : null;
       selected = tile === null || tile === selected ? null : tile;
       map.setFilter(outline, ["==", ["get", "code"], selected ?? ""]);
-      selection.update(clausePoint(m.code as string, selected === null ? undefined : client.byTile.get(selected), { source: client }));
+      selection.update(clausePoint(m.code as string, selected === null ? undefined : client.byTile.get(selected), { source, clients }));
       return;
     }
     // The rendered feature's coordinates are rounded to the tile: the row's own values are what the SQL compares.
     const row = typeof f?.properties.row === "number" ? client.rows[f.properties.row] : undefined;
-    const at = client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null);
-    const key = at ? at.join(",") : null;
+    const fields = columns ?? [m.lng as string, m.lat as string];
+    const values = columns ? (row ? columns.map((c) => row[c]) : client.pickValues(e.point, columns)) : (client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null));
+    const key = values ? JSON.stringify(values, (_, x: unknown) => (typeof x === "bigint" ? x.toString() : x)) : null;
     selected = key === null || key === selected ? null : key;
-    selection.update(clausePoints([m.lng as string, m.lat as string], selected === null || at === null ? null : [at], { source: client }));
+    selection.update(clausePoints(fields, selected === null || values === null ? null : [values], { source, clients }));
   });
 };
 
@@ -662,6 +731,19 @@ export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: Ma
       const client = new LayerClient(view, view.layers.length, e);
       view.layers.push(client);
       last = client;
+      if (Array.isArray(e.data)) {
+        // Reported like a mark whose query cannot be made, so the other blocks of the document are still drawn.
+        if (e.mark === "grid") {
+          client.queryError(new Error('A "grid" mark counts the rows of a table: give it {"from": ...}'));
+          return;
+        }
+        if (e.minZoom !== undefined || e.maxZoom !== undefined) {
+          client.queryError(new Error('"minZoom" and "maxZoom" query the rows in view: give the mark {"from": ...}'));
+          return;
+        }
+        void track(ctx, view.ready.then(() => client.queryResult(rowsTable(e.data as Record<string, unknown>[]))));
+        return;
+      }
       // Large point layers query the bounds in view, so the clients start once the map is there.
       void track(ctx, view.ready.then(() => coordinator.connect(client)));
       return;
@@ -677,7 +759,9 @@ export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: Ma
     if (e.select === "toggle" && last) {
       const selection = resolve(ctx, e.as, () => Selection.intersect());
       const client = last;
-      if (selection) void toggle(client, selection);
+      // Set before the client connects, once the map is there: its first query reads the columns.
+      if (e.columns && client.mark.mark !== "area") client.keys = [...new Set([...client.keys, ...e.columns])];
+      if (selection) void toggle(client, selection, e.columns).catch((err: unknown) => console.error(err));
     }
   });
   return view.element;

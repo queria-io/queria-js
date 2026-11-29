@@ -87,6 +87,8 @@ export class DeckPoints {
       const o = new MapboxOverlay({
         interleaved: true,
         layers: [],
+        // deck.gl shares the map's canvas and sets its cursor on every frame: keep the one the map's toggles set.
+        getCursor: () => this.map.getCanvas().style.cursor,
         getTooltip: ({ index, layer }: { index: number; layer?: { id: string } | null }) => {
           const text = index >= 0 && layer ? (tooltips.get(layer.id)?.(index) ?? null) : null;
           return text ? { text } : null;
@@ -158,7 +160,12 @@ export class DeckPoints {
 
   /** The position of the point under the pixel, if any */
   pick(point: { x: number; y: number }): [number, number] | null {
-    const hit = this.current?.pickObject({ ...point, radius: 4, layerIds: [this.id] });
-    return hit ? [this.positions[hit.index * 2], this.positions[hit.index * 2 + 1]] : null;
+    const i = this.pickIndex(point);
+    return i === null ? null : [this.positions[i * 2], this.positions[i * 2 + 1]];
+  }
+
+  /** The row index of the point under the pixel, if any */
+  pickIndex(point: { x: number; y: number }): number | null {
+    return this.current?.pickObject({ ...point, radius: 4, layerIds: [this.id] })?.index ?? null;
   }
 }

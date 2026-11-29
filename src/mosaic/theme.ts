@@ -104,7 +104,8 @@ export const fromNames = (spec: unknown): Set<string> => {
     if (Array.isArray(v)) v.forEach(walk);
     else if (isObject(v)) {
       if (typeof v.from === "string") out.add(v.from);
-      Object.values(v).forEach(walk);
+      // Rows given in place of a table are values: a "from" column in them names no data.
+      for (const [k, x] of Object.entries(v)) if (!(k === "data" && Array.isArray(x))) walk(x);
     }
   };
   walk(spec);

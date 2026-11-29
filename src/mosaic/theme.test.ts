@@ -31,6 +31,11 @@ describe("usedData", () => {
     const data = { a: { query: "SELECT 1" }, b: { query: "SELECT * FROM a" }, check: { query: "SELECT 2" } };
     expect(Object.keys(usedData(data, [{ plot: [{ mark: "dot", data: { from: "b" } }] }]))).toEqual(["a", "b"]);
   });
+
+  it("reads no data from the rows a mark is given", () => {
+    const data = { a: { query: "SELECT 1" } };
+    expect(usedData(data, [{ map: [{ mark: "arrow", data: [{ from: "a", to: "b" }] }] }])).toEqual({});
+  });
 });
 
 it("hashOf is stable and short", () => {
