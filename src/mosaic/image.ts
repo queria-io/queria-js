@@ -1,8 +1,8 @@
 // Images of a Mosaic spec in Queria's look, such as cards for social media. Plot draws SVG, so the image is the
 // plot's SVG on a solid background, with the sources under it.
 import type { Dataset } from "../client.js";
-import { TONES, type Tone } from "../render/chart.js";
-import { sizeOf, svgPng, withFooter } from "../render/export.js";
+import { TONES, type Tone } from "../render/look.js";
+import { BACKGROUND, PADDING, sizeOf, svgPng, withFooter } from "../render/export.js";
 import { renderSpec, type RenderDocOptions } from "./doc.js";
 import { mapSvg } from "../mosaic-map/image.js";
 
@@ -16,8 +16,6 @@ export type SpecImageOptions = Pick<RenderDocOptions, "connection" | "recorded" 
   sources?: readonly Dataset[];
 };
 
-const BACKGROUND = { light: "#ffffff", dark: "#18181b" } as const;
-const PADDING = 24;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 /**

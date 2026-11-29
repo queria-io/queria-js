@@ -1,7 +1,7 @@
 // Documents of version 3: Mosaic's data and params shared by blocks laid out in reading order or on a grid.
 import type { Connector, Param, Selection } from "@uwdata/mosaic-core";
 import type { Connection } from "../client.js";
-import { fontOf, toneOf, type Tone } from "../render/chart.js";
+import { fontOf, toneOf, type Tone } from "../render/look.js";
 import { bytesOf, queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
 import type { ComputeData, ComputeFn } from "./compute.js";
 import type { SearchFn } from "../mosaic-map/map.js";

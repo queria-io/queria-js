@@ -115,15 +115,6 @@ describe("shareLink", () => {
       blocks: [{ id: "b1", type: "query", sql: "SELECT 1 FROM e_stat.a.b" }],
     });
   });
-  it("draws a chart from a view of the SQL", () =>
-    expect(sharePayload("SELECT 1", [], { mark: "bar", title: "人口" })).toEqual({
-      version: 1,
-      title: "人口",
-      view: "report",
-      data: "latest",
-      params: [],
-      blocks: [{ id: "b1", type: "query", sql: "SELECT 1", chart: { mark: "bar", title: "人口", data: { name: "result" } } }],
-    }));
 });
 
 describe("outsideDataPathSql", () => {

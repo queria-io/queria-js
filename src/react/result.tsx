@@ -1,7 +1,7 @@
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Dataset } from "../client.js";
-import { attributionHtml, SAVE_IMAGE_CLASS } from "../render/attribution.js";
-import type { Rows } from "../render/chart.js";
+import { attributionHtml } from "../render/attribution.js";
+import type { Rows } from "../render/look.js";
 import { useQueria } from "./query.js";
 
 export type Data = { sql: string } | { rows: Rows };
@@ -10,19 +10,17 @@ export type Data = { sql: string } | { rows: Rows };
 export type Result = { values?: Rows; sources: Dataset[]; sql?: string; url?: string; error?: unknown };
 
 /** Run the SQL (or take `rows`) with its sources and share link. The previous result stays until the next one arrives. */
-export const useResult = (data: Data, spec?: object): Result => {
+export const useResult = (data: Data): Result => {
   const conn = useQueria();
   const [result, setResult] = useState<Result>({ sources: [] });
   const sql = "sql" in data ? data.sql : null;
   const rows = "rows" in data ? data.rows : null;
-  // A spec written inline is a new object on every render of the parent, so compare it by content.
-  const specKey = JSON.stringify(spec);
 
   useEffect(() => {
     let alive = true;
     const load = sql === null
       ? Promise.all([rows ?? [], conn.sources(), undefined])
-      : Promise.all([conn.sql(sql), conn.sources(sql), conn.shareUrl(sql, spec)]);
+      : Promise.all([conn.sql(sql), conn.sources(sql), conn.shareUrl(sql)]);
     load.then(
       ([values, sources, url]) => alive && setResult({ values, sources, url, sql: sql ?? undefined }),
       (error: unknown) => alive && setResult({ sources: [], error }),
@@ -30,7 +28,7 @@ export const useResult = (data: Data, spec?: object): Result => {
     return () => {
       alive = false;
     };
-  }, [conn, sql, rows, specKey]);
+  }, [conn, sql, rows]);
   return result;
 };
 
@@ -76,36 +74,15 @@ const message = ({ values, error }: Result, drawError: unknown): string | null =
 
 /**
  * The note (loading, no rows or the error), the drawing, then the sources and the SQL link.
- * With `onSaveImage`, a "Save image" button in the line of sources calls it once the drawing is shown.
  */
-export const Frame = ({
-  className,
-  result,
-  error,
-  onSaveImage,
-  children,
-}: {
-  className: string;
-  result: Result;
-  error?: unknown;
-  onSaveImage?: () => Promise<void>;
-  children: ReactNode;
-}) => {
+export const Frame = ({ className, result, error, children }: { className: string; result: Result; error?: unknown; children: ReactNode }) => {
   const note = message(result, error);
   const { sql, url, sources } = result;
-  const saveImage = onSaveImage !== undefined && note === null;
-  const onClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (!(e.target instanceof Element) || e.target.closest(`.${SAVE_IMAGE_CLASS}`) === null) return;
-    onSaveImage?.().catch((err: unknown) => console.error("[queria] Save image:", err));
-  };
   return (
     <div className={className}>
       {note === null ? null : <p className="queria-note">{note}</p>}
       {children}
-      <div
-        onClick={saveImage ? onClick : undefined}
-        dangerouslySetInnerHTML={{ __html: attributionHtml(sources, sql !== undefined && url ? { sql, url } : undefined, { saveImage }) }}
-      />
+      <div dangerouslySetInnerHTML={{ __html: attributionHtml(sources, sql !== undefined && url ? { sql, url } : undefined) }} />
     </div>
   );
 };

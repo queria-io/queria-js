@@ -1,15 +1,25 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Dataset } from "../client.js";
+import { attributionHtml } from "../render/attribution.js";
 import type { Recorded } from "../mosaic/connector.js";
 import { renderDoc, type Doc as DocValue, type RenderDocOptions } from "../mosaic/doc.js";
 import { useQueria } from "./query.js";
 
 /**
- * A document whose blocks share Mosaic's data and params, with the datasets of <QueriaProvider>. With `recorded`,
- * recorded queries are answered without DuckDB.
+ * A document whose blocks share Mosaic's data and params, with the datasets of <QueriaProvider> and their sources under
+ * it. With `recorded`, recorded queries are answered without DuckDB.
  */
 export const Doc = ({ doc, recorded, ...options }: { doc: DocValue; recorded?: Recorded } & Omit<RenderDocOptions, "connection" | "recorded">) => {
   const conn = useQueria();
   const ref = useRef<HTMLDivElement>(null);
+  const [sources, setSources] = useState<Dataset[]>([]);
+  useEffect(() => {
+    let alive = true;
+    conn.sources().then((s) => alive && setSources(s), () => alive && setSources([]));
+    return () => {
+      alive = false;
+    };
+  }, [conn]);
   const key = JSON.stringify(doc);
   useEffect(() => {
     const el = ref.current;
@@ -26,5 +36,10 @@ export const Doc = ({ doc, recorded, ...options }: { doc: DocValue; recorded?: R
     };
     // The document is compared by its JSON, so an equal object made on each render draws once.
   }, [conn, key, recorded, options.theme, options.locale, options.record, options.cooperativeGestures]);
-  return <div ref={ref} />;
+  return (
+    <div>
+      <div ref={ref} />
+      <div dangerouslySetInnerHTML={{ __html: attributionHtml(sources) }} />
+    </div>
+  );
 };
