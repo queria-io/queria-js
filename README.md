@@ -119,7 +119,7 @@ A `value` input is one number in a sentence, with the same `from`, `filterBy`, `
 人口は :value[約140万]{from=pop sql="sum(population)" unit=人 filterBy=$filter} です。
 ```
 
-`value=col` reads a column and `sql="..."` an aggregate (`$name` is a Param). The text in brackets is shown until the number is there. A directive in code is text. `textValues(markdown)` reads the directives of a text block, or says why one cannot be read; a `text` function of your own gets their elements, in the order `splitTextValues` finds them, to put in the text it draws.
+`value=col` reads a column and `sql="..."` an aggregate (`$name` is a Param). The text in brackets is shown until the number is there. A directive in code is text. `textValues(markdown)` (also in `queria/value`, which loads nothing else) reads the directives of a text block, or says why one cannot be read; a `text` function of your own gets their elements, in the order `splitTextValues` finds them, to put in the text it draws.
 
 ## Maps of your own
 
