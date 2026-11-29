@@ -20,6 +20,7 @@ import { keptSlider } from "./slider.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
+import { fitPlots } from "./fit.js";
 
 type Spec = Record<string, unknown>;
 
@@ -40,36 +41,34 @@ export type DrawOptions = {
   onCompute?: () => void;
 };
 
-export type Drawn = {
+const frame = (): Promise<void> =>
+  new Promise((done) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => done()) : setTimeout(done, 16)));
+
+/** A document's Mosaic app: one coordinator and one set of Params, drawn into its elements a group of specs at a time. */
+export type DocApp = {
   coordinator: Coordinator;
   /** The document's Params and Selections by name */
   params: Map<string, Param<unknown> | Selection>;
+  /** Draw the specs into their elements. The data they read become tables the first time a spec reads them. */
+  draw: (targets: readonly { el: HTMLElement; spec: Spec }[]) => Promise<void>;
   /** Resolves once every query has been answered and the plots have drawn their results */
   settled: () => Promise<void>;
   finalize: () => void;
 };
 
-const frame = (): Promise<void> =>
-  new Promise((done) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => done()) : setTimeout(done, 16)));
-
 /**
- * Draw the specs into their elements, as one Mosaic app: the data becomes tables once, and the params are shared,
- * so a selection in one spec filters the others.
+ * Start a document as one Mosaic app: specs drawn later, such as the blocks of a tab opened later, share its tables and
+ * Params, so a selection in one spec filters the others.
  */
-export const drawSpecs = async (
-  targets: readonly { el: HTMLElement; spec: Spec }[],
-  data: Readonly<Record<string, Spec>>,
-  params: Readonly<Record<string, unknown>>,
-  options: DrawOptions,
-): Promise<Drawn> => {
+export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<Record<string, unknown>>, options: DrawOptions): DocApp => {
   // The views are drawn at once, and their queries wait until the data are made: the data can take long (attaching
   // the datasets, an isochrone by car), and the maps and the inputs need none of it to show.
   const setup = new Coordinator(options.connector, { logger: null });
-  let made: Promise<void> = Promise.resolve();
+  let ready: Promise<void> = Promise.resolve();
   function query(req: ArrowQueryRequest, o?: ConnectorQueryOptions): Promise<ArrowIPCBytes>;
   function query(req: ExecQueryRequest, o?: ConnectorQueryOptions): Promise<void>;
   async function query(req: ArrowQueryRequest | ExecQueryRequest, o?: ConnectorQueryOptions): Promise<ArrowIPCBytes | void> {
-    await made;
+    await ready;
     return req.type === "exec" ? options.connector.query(req, o) : options.connector.query(req, o);
   }
   const gated: Connector = { query };
@@ -87,49 +86,32 @@ export const drawSpecs = async (
     },
   });
   const look = { tone: options.tone, font: options.font, locale: options.locale };
-  const specs = targets.map((t) => withLook(t.spec, look));
-  const used = usedData(data, specs);
-  const computed = Object.entries(used).filter((e): e is [string, ComputeData] => isCompute(e[1]));
-  const tables = Object.fromEntries(Object.entries(used).filter(([, d]) => !isCompute(d)).map(([name, d]) => [name, { replace: true, ...d }]));
+  const { params: declared, values } = splitValues(params);
+  // The data made into tables so far, and the elements drawn into
+  const made = new Set<string>();
+  const drawnInto: HTMLElement[] = [];
+  // Before the first draw the Params are not made yet: their values are the declared ones.
+  const valueOf = (p: string): unknown => (active.has(p) ? paramValue(active.get(p)) : declaredValue(params, p));
   const functionOf = (name: string, d: ComputeData): ComputeFn => {
     const found = options.functions?.[d.fn];
     if (found && "columns" in found) return found;
     throw new Error(`No function "${d.fn}" with "columns" for the data "${name}"`);
   };
-  const compute = async (name: string, d: ComputeData, value: (param: string) => unknown, c: Coordinator = coordinator): Promise<void> => {
+  const compute = async (name: string, d: ComputeData, c: Coordinator = coordinator): Promise<void> => {
     const fn = functionOf(name, d);
-    const args = argValues(d.args, value);
+    const args = argValues(d.args, valueOf);
     // Until every arg has a value, the table is there with no rows.
     const rows = Object.values(args).some((v) => v === null || v === undefined)
       ? []
       : await fn.run(args, { query: (sql) => c.query(sql) as Promise<ComputeTable> });
     for (const sql of tableStatements(name, fn.columns, rows)) await c.exec(sql);
   };
-  // Computes the table again, makes the data that read it again, and queries every view again.
-  const recompute = async (name: string, d: ComputeData, value: (param: string) => unknown): Promise<void> => {
-    await compute(name, d, value);
-    for (const r of readersOf(data, name).filter((n) => n in tables))
-      await coordinator.exec(`CREATE OR REPLACE TABLE "${r}" AS ${String(used[r].query)}`);
-    coordinator.clear({ clients: false, cache: true });
-    [...coordinator.clients].forEach((c) => void c.requestQuery());
-  };
-  computed.forEach(([name, d]) => functionOf(name, d));
-  // The computed tables are there before Mosaic makes the data that read them.
-  made = (async () => {
-    for (const [name, d] of computed) await compute(name, d, (p) => declaredValue(params, p), setup);
-    const data = parseSpec({ data: tables, vconcat: [] } as never);
-    await astToDOM(data, { api: createAPIContext({ coordinator: setup }) } as never);
-  })();
-  const { params: declared, values } = splitValues(params);
-  const ast = parseSpec({ params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
-  const { element } = await astToDOM(ast, { api, params: active } as never);
-  setValues(active, values);
-  // A view whose query fails shows the error; `settled` waits for the data.
-  let running = made.catch((e: unknown) => console.error(e));
-  // A change of an arg computes again. Params set together, such as the longitude and latitude of a click, compute once.
+  // A change of an arg computes the table again, makes the data that read it again, and queries every view again.
+  // Params set together, such as the longitude and latitude of a click, compute once.
   let changed = false;
+  let running = Promise.resolve();
   const queued = new Set<string>();
-  computed.forEach(([name, d]) =>
+  const follow = (name: string, d: ComputeData): void =>
     argParams(d.args).forEach((p) =>
       active.get(p)?.addEventListener("value", () => {
         if (queued.has(name)) return;
@@ -139,15 +121,63 @@ export const drawSpecs = async (
         running = running
           .then(async () => {
             queued.delete(name);
-            await recompute(name, d, (q) => paramValue(active.get(q)));
+            await compute(name, d);
+            for (const r of readersOf(data, name).filter((n) => made.has(n) && !isCompute(data[n])))
+              await coordinator.exec(`CREATE OR REPLACE TABLE "${r}" AS ${String(data[r].query)}`);
+            coordinator.clear({ clients: false, cache: true });
+            [...coordinator.clients].forEach((c) => void c.requestQuery());
           })
           .catch((e: unknown) => console.error(e));
       }),
-    ),
-  );
-  const children = [...element.children] as HTMLElement[];
-  targets.forEach((t, i) => children[i] && t.el.replaceChildren(children[i]));
+    );
+  // Until the views have their answers: the queries a view starts with go to DuckDB before the data of the next draw.
+  const answered = async (): Promise<void> => {
+    for (let round = 0; round < 10; round++) {
+      const pending = [...coordinator.clients].map((c) => c.pending);
+      await Promise.allSettled(pending);
+      await new Promise((done) => setTimeout(done, 0));
+      if ([...coordinator.clients].every((c, i) => c.pending === pending[i])) return;
+    }
+  };
+  let first = true;
+  const drawOnce = async (targets: readonly { el: HTMLElement; spec: Spec }[]): Promise<void> => {
+    const specs = targets.map((t) => withLook(t.spec, look));
+    const fresh = Object.entries(usedData(data, specs)).filter(([name]) => !made.has(name));
+    const computed = fresh.filter((e): e is [string, ComputeData] => isCompute(e[1]));
+    const tables = Object.fromEntries(fresh.filter(([, d]) => !isCompute(d)).map(([name, d]) => [name, { replace: true, ...d }]));
+    computed.forEach(([name, d]) => functionOf(name, d));
+    // The computed tables are there before Mosaic makes the data that read them. The views' queries wait for both.
+    const making = ready
+      .catch(() => undefined)
+      .then(async () => {
+        for (const [name, d] of computed) await compute(name, d, setup);
+        await astToDOM(parseSpec({ data: tables, vconcat: [] } as never), { api: createAPIContext({ coordinator: setup }) } as never);
+      });
+    ready = making;
+    // A view whose query fails shows the error; `settled` waits for the data.
+    running = running.then(() => making).catch((e: unknown) => console.error(e));
+    // Params already made are kept: Mosaic makes only the ones it has not.
+    const ast = parseSpec({ params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
+    const { element } = await astToDOM(ast, { api, params: active } as never);
+    fitPlots(element);
+    fresh.forEach(([name]) => made.add(name));
+    if (first) setValues(active, values);
+    first = false;
+    computed.forEach(([name, d]) => follow(name, d));
+    const children = [...element.children] as HTMLElement[];
+    targets.forEach((t, i) => children[i] && (t.el.replaceChildren(children[i]), drawnInto.push(t.el)));
+    await answered();
+  };
+  // One draw at a time: a later draw reads the tables and Params an earlier one makes.
+  let drawing = Promise.resolve();
+  let finalized = false;
+  const draw = (targets: readonly { el: HTMLElement; spec: Spec }[]): Promise<void> => {
+    const next = drawing.then(() => (targets.length > 0 && !finalized ? drawOnce(targets) : undefined));
+    drawing = next.catch(() => undefined);
+    return next;
+  };
   const settled = async (): Promise<void> => {
+    await drawing;
     // Results can start more queries (a plot asks for its domain first), so wait until a round starts none.
     for (let round = 0; round < 10; round++) {
       const pending = [...coordinator.clients].map((c) => c.pending);
@@ -161,11 +191,13 @@ export const drawSpecs = async (
   return {
     coordinator,
     params: active,
+    draw,
     settled,
     finalize: () => {
+      finalized = true;
       coordinator.clear();
       ctx.maps?.forEach((m) => m.remove());
-      targets.forEach((t) => t.el.replaceChildren());
+      drawnInto.forEach((el) => el.replaceChildren());
     },
   };
 };
