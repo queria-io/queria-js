@@ -371,18 +371,15 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
   return { sql, arrow, sources, shareUrl };
 };
 
-/**
- * What queria.io/s opens: a report document with one block that shows the result as a table,
- * or draws it with the spec (`"data": {"name": "result"}` reads the result of the SQL).
- */
-export const sharePayload = (sql: string, datasets: readonly { alias: string; qualifiedName: string }[], spec?: object) => ({
+/** What queria.io/s opens: a report document with one block that shows the result of the SQL as a table. */
+export const sharePayload = (sql: string, datasets: readonly { alias: string; qualifiedName: string }[]) => ({
   version: 1,
-  title: spec && "title" in spec && typeof spec.title === "string" && spec.title.trim() ? spec.title : "Queria",
+  title: "Queria",
   view: "report",
   data: "latest",
   params: [],
   ...(datasets.length > 0 && { datasets }),
-  blocks: [{ id: "b1", type: "query", sql, ...(spec && { chart: { ...spec, data: { name: "result" } } }) }],
+  blocks: [{ id: "b1", type: "query", sql }],
 });
 
 /** Deflate the text and write it as URL-safe Base64, as queria.io/s reads it. */
