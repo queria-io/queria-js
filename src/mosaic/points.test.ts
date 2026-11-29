@@ -1,14 +1,15 @@
 import { expect, it } from "vitest";
-import { gridRows, gridStep } from "./points.js";
+import { gridRows, meshOf } from "./points.js";
 
-it("grid cells are 1, 2 or 5 times a power of ten and shrink as the map zooms in", () => {
-  expect(gridStep(4)).toBe(1);
-  expect(gridStep(10)).toBe(0.02);
-  expect(gridStep(11)).toBeLessThan(gridStep(10));
+it("the grid uses the 1st, 2nd and 3rd level of the grid square codes as the map zooms in", () => {
+  expect(meshOf(4)).toEqual([2 / 3, 1]);
+  expect(meshOf(8)).toEqual([1 / 12, 1 / 8]);
+  expect(meshOf(12)).toEqual([1 / 120, 1 / 80]);
 });
 
-it("grid rows become squares", () => {
-  const [r] = gridRows([{ gx: 1395, gy: 356, count: 3 }], 0.1);
+it("grid rows become the squares of the grid square codes", () => {
+  // 5339 is the 1st level square of central Tokyo: 35°20' to 36°N, 139° to 140°E
+  const [r] = gridRows([{ iy: 53, ix: 139, count: 3 }], meshOf(4));
   expect(r.count).toBe(3);
-  expect((r.geometry as { coordinates: number[][][] }).coordinates[0][0]).toEqual([139.5, 35.6]);
+  expect((r.geometry as { coordinates: number[][][] }).coordinates[0][0]).toEqual([139, 35.333333]);
 });

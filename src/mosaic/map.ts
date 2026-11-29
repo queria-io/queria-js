@@ -1,28 +1,32 @@
 // The map component of a Mosaic spec: {"map": [mark, interactor, mark, ...], ...attributes}, written like a plot.
 // Each mark is a MosaicClient that draws one layer on a shared MapLibre map with addMapLayers.
-import { clausePoint, clausePoints, isParam, isSelection, MosaicClient, Param, Selection } from "@uwdata/mosaic-core";
+import { clauseIntervals, clausePoint, clausePoints, isParam, isSelection, MosaicClient, Param, Selection } from "@uwdata/mosaic-core";
 import { type FilterExpr, avg, column, count, first, last, max, median, min, mode, Query, stddev, sum, variance, verbatim, type ExprNode } from "@uwdata/mosaic-sql";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { lit } from "../sql.js";
 import { addMapLayers, areaCode, boundarySource, legendElement, linkCss, loadMaplibre, MAP_STYLES, type AddedMapLayer, type AreaLevel, type MapLayer } from "../render/data-map.js";
-import type { Rows, Tone } from "../render/chart.js";
+import type { Tone } from "../render/chart.js";
 import type { Palette } from "../render/palette.js";
 import type { ComputeFn, ComputeTable } from "./compute.js";
 import { arrowGeometry } from "./arrow.js";
-import { DeckPoints, gridRows, gridStep } from "./points.js";
+import { DeckPoints, gridRows, meshOf, type ArrowTable, type DotLayer } from "./points.js";
 
 type Value = string | number | boolean | null | Record<string, unknown> | unknown[];
 
 /** A mark of the map. Values written "$name" are Params or Selections of the document. */
 export type MapMark = {
-  mark: "area" | "dot" | "geo" | "arrow";
+  mark: "area" | "dot" | "geo" | "arrow" | "grid";
   data: { from: string; filterBy?: string | Selection };
   /** area: the level of the area codes and their column */
   area?: AreaLevel;
   code?: string;
-  /** dot: the longitude and latitude columns */
+  /** dot and grid: the longitude and latitude columns */
   lng?: string;
   lat?: string;
+  /** dot: drawn from this zoom on, with only the points in view queried */
+  minZoom?: number;
+  /** grid: drawn below this zoom. The grid counts the points in view in squares of Japan's grid square codes. */
+  maxZoom?: number;
   /** geo: a column of GeoJSON text */
   geometry?: string;
   /** arrow: the longitude and latitude columns of where it starts (x1, y1) and ends (x2, y2), as in Plot's arrow */
@@ -51,10 +55,12 @@ export type MapMark = {
  * click. `click` puts the point clicked into the Params `lng` and `lat`, and shows it as a marker that can be dragged;
  * with `radius` (meters, a number or a Param), a circle around it. With `as` and `columns` (the longitude and latitude
  * columns), the rows inside the circle are selected. With `search` (the name of a function of `functions`), a search
- * box finds places: the function gets {q} and returns rows of `label`, `lng` and `lat`.
+ * box finds places: the function gets {q} and returns rows of `label`, `lng` and `lat`. `extent` selects the rows in
+ * view, by `columns` or the longitude and latitude columns of the first mark that has them.
  */
 export type MapInteractor =
   | { select: "toggle"; as: string | Selection }
+  | { select: "extent"; as: string | Selection; columns?: [string, string] }
   | { select: "click"; lng: string; lat: string; radius?: number | string; as?: string | Selection; columns?: [string, string]; search?: string };
 
 export type MapOptions = {
@@ -190,13 +196,6 @@ class MapView {
   }
 }
 
-/** Points above this many are drawn with deck.gl; GeoJSON in MapLibre takes about a second for 500,000. */
-export const DECK_POINTS = 20000;
-/** Points above this many are counted in a grid while the map is zoomed out, and drawn one by one only in view. */
-export const GRID_POINTS = 200000;
-/** The zoom from which large point layers draw the points in view instead of the grid. */
-export const GRID_MAX_ZOOM = 12;
-
 class LayerClient extends MosaicClient {
   readonly id: string;
   added: { layers: AddedMapLayer[]; remove: () => void; bounds?: [number, number, number, number] | null } | null = null;
@@ -206,8 +205,9 @@ class LayerClient extends MosaicClient {
   domain: unknown[] | undefined;
   /** The rows drawn, for the selection of a clicked point */
   rows: Record<string, unknown>[] = [];
-  private total = 0;
   private deck: DeckPoints | null = null;
+  /** Whether the last result had no rows */
+  private empty = false;
   /** Results are drawn one after another, and a result that a newer one replaces is not drawn. */
   private drawing: Promise<void> = Promise.resolve();
   private latest = 0;
@@ -234,20 +234,19 @@ class LayerClient extends MosaicClient {
       return sqlValue(p.value);
     });
 
-  get large(): boolean {
-    return this.mark.mark === "dot" && this.total > GRID_POINTS;
+  /** The grid and the dots with a minZoom query the rows in view, again whenever the map moves. */
+  get inView(): boolean {
+    return this.mark.mark === "grid" || (this.mark.mark === "dot" && this.mark.minZoom !== undefined);
   }
 
   async prepare(): Promise<void> {
-    if (this.mark.mark !== "dot" || !this.coordinator) return;
+    if (!this.inView || !this.coordinator) return;
     const { lng, lat } = this.mark as MapMark & { lng: string; lat: string };
-    const q = Query.from(this.mark.data.from).select({ n: count(), w: min(lng), s: min(lat), e: max(lng), north: max(lat) });
-    const [r] = (await this.coordinator.query(q)).toArray() as { n: number | bigint; w: number; s: number; e: number; north: number }[];
-    this.total = Number(r?.n ?? 0);
-    if (!this.large) return;
-    // The grid and the points in view follow the camera, so the camera is fitted to every point first.
+    // The camera is fitted to every point first, since what is queried follows it.
+    const q = Query.from(this.mark.data.from).select({ w: min(lng), s: min(lat), e: max(lng), n: max(lat) });
+    const [r] = (await this.coordinator.query(q)).toArray() as { w: number | null; s: number; e: number; n: number }[];
     const map = await this.view.ready;
-    if (r && r.w !== null) this.view.fit([r.w, r.s, r.e, r.north], true);
+    if (r && r.w !== null) this.view.fit([r.w, r.s, r.e, r.n], true);
     map.on("moveend", () => this.requestUpdate());
   }
 
@@ -278,21 +277,21 @@ class LayerClient extends MosaicClient {
       if (!m.geometry) throw new Error('A "geo" mark needs "geometry"');
       return Query.from(m.data.from).select({ [m.geometry]: column(m.geometry), ...plain }).where(where);
     }
-    if (!m.lng || !m.lat) throw new Error('A "dot" mark needs "lng" and "lat"');
-    const bounds = this.large ? this.view.bounds() : null;
-    const inView = bounds
-      ? [verbatim(`${quote(m.lng)} BETWEEN ${bounds[0]} AND ${bounds[2]} AND ${quote(m.lat)} BETWEEN ${bounds[1]} AND ${bounds[3]}`)]
-      : [];
-    if (bounds && this.view.zoom() < GRID_MAX_ZOOM) {
-      const step = gridStep(this.view.zoom());
+    if (!m.lng || !m.lat) throw new Error(`A "${m.mark}" mark needs "lng" and "lat"`);
+    const zoom = this.view.zoom();
+    const bounds = this.inView ? this.view.bounds() : null;
+    // Outside its zooms, a mark queries no rows and draws nothing.
+    const shown = m.mark === "grid" ? zoom < (m.maxZoom ?? Infinity) : zoom >= (m.minZoom ?? -Infinity);
+    const inView = [
+      ...(bounds ? [verbatim(`${quote(m.lng)} BETWEEN ${bounds[0]} AND ${bounds[2]} AND ${quote(m.lat)} BETWEEN ${bounds[1]} AND ${bounds[3]}`)] : []),
+      ...(shown ? [] : [verbatim("false")]),
+    ];
+    if (m.mark === "grid") {
+      const [dy, dx] = meshOf(zoom);
       return Query.from(m.data.from)
-        .select({
-          gx: verbatim(`floor(${quote(m.lng)} / ${step})`),
-          gy: verbatim(`floor(${quote(m.lat)} / ${step})`),
-          count: count(),
-        })
+        .select({ iy: verbatim(`floor(${quote(m.lat)} / ${dy})`), ix: verbatim(`floor(${quote(m.lng)} / ${dx})`), count: count() })
         .where([...where, ...inView])
-        .groupby("gx", "gy");
+        .groupby("iy", "ix");
     }
     return Query.from(m.data.from)
       .select({ [m.lng]: column(m.lng), [m.lat]: column(m.lat), ...plain })
@@ -320,11 +319,11 @@ class LayerClient extends MosaicClient {
   }
 
   queryResult(data: unknown): this {
-    const rows = (data as { toArray(): Record<string, unknown>[] }).toArray();
+    const table = data as ArrowTable;
     const n = ++this.latest;
     this.drawing = track(
       this.view.ctx,
-      this.drawing.then(() => (n === this.latest ? this.draw(rows) : undefined)).catch((e: unknown) => void this.queryError(e)),
+      this.drawing.then(() => (n === this.latest ? this.draw(table) : undefined)).catch((e: unknown) => void this.queryError(e)),
     );
     return this;
   }
@@ -334,17 +333,30 @@ class LayerClient extends MosaicClient {
     return this;
   }
 
-  private async draw(rows: Record<string, unknown>[]): Promise<void> {
+  private async draw(table: ArrowTable): Promise<void> {
     const map = await this.view.ready;
     const m = this.mark;
-    const grid = rows.length > 0 && "gx" in rows[0];
+    this.added?.remove();
+    this.empty = table.numRows === 0;
+    if (m.mark === "dot") {
+      // Dots go to deck.gl as the Arrow columns: no row objects, so hundreds of thousands draw in a fraction of a second.
+      const name = channelName(m.fill);
+      if (this.domain === undefined && name !== undefined) this.domain = domainOf(Array.from(table.getChild(name)?.toArray() ?? []));
+      this.deck ??= new DeckPoints(map, this.id);
+      this.added = await this.deck.draw(table, this.layer() as DotLayer, { index: this.index, locale: this.view.ctx.locale });
+      this.view.drawLegend();
+      if (!this.inView) this.view.fit(boundsOf(table, m.lng as string, m.lat as string));
+      return;
+    }
+    let rows = table.toArray();
+    const grid = m.mark === "grid";
     let layer: MapLayer = this.layer();
     if (grid) {
-      rows = gridRows(rows, gridStep(this.view.zoom()));
+      rows = gridRows(rows, meshOf(this.view.zoom()));
       const ja = this.view.ctx.locale?.startsWith("ja") ?? false;
       const name = ja ? "件数" : "Count";
       rows = rows.map((r) => ({ ...r, [name]: r.count }));
-      layer = { geometry: "geometry", color: name, name: m.name ? (ja ? `${m.name}（${name}）` : `${m.name} (${name})`) : name, scale: "log", popup: [name] };
+      layer = { geometry: "geometry", color: name, name: m.name ?? name, scale: "log", popup: [name] };
     } else {
       if (m.mark === "arrow") {
         const [x1, y1, x2, y2] = [m.x1, m.y1, m.x2, m.y2] as string[];
@@ -352,22 +364,14 @@ class LayerClient extends MosaicClient {
       }
       const name = channelName(m.fill);
       // The first result is the unfiltered one: keep its values as the colors' domain.
-      if (this.domain === undefined && name !== undefined) this.domain = domainOf(rows, name);
+      if (this.domain === undefined && name !== undefined) this.domain = domainOf(rows.map((r) => r[name]));
       layer = this.layer();
     }
     if (m.mark === "area") this.byTile = new Map(rows.map((r) => [areaCode(m.area as AreaLevel, r[m.code as string]) ?? "", r[m.code as string]]));
     this.rows = rows;
-    this.added?.remove();
-    this.deck?.clear();
-    const points = !grid && m.mark === "dot" && rows.length > DECK_POINTS;
-    if (points) {
-      this.deck ??= new DeckPoints(map, this.id);
-      this.added = await this.deck.draw(rows, layer as MapLayer & { lng: string; lat: string }, { index: this.index, locale: this.view.ctx.locale });
-    } else {
-      this.added = await addMapLayers(map, [{ layer, rows, id: this.id, index: this.index }], { locale: this.view.ctx.locale });
-    }
+    this.added = await addMapLayers(map, [{ layer, rows, id: this.id, index: this.index }], { locale: this.view.ctx.locale });
     this.view.drawLegend();
-    if (!grid) this.view.fit(this.added.bounds ?? boundsOfRows(rows, layer));
+    if (!grid) this.view.fit(this.added.bounds ?? null);
   }
 
   /** The position of the point drawn by deck.gl under the pixel, if any */
@@ -376,7 +380,8 @@ class LayerClient extends MosaicClient {
   }
 
   legend(): AddedMapLayer[] {
-    return this.added?.layers ?? [];
+    // A mark outside its zooms has no rows, and no legend.
+    return this.empty ? [] : (this.added?.layers ?? []);
   }
 }
 
@@ -389,20 +394,20 @@ const sqlValue = (v: unknown): string =>
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
-/** Categories in order of first appearance, or every number, sorted. */
-const domainOf = (rows: Rows, name: string): unknown[] => {
-  const values = rows.map((r) => r[name]).filter((v) => v !== null && v !== undefined);
+/** Categories in order of first appearance, or the numbers, sorted. */
+const domainOf = (all: unknown[]): unknown[] => {
+  const values = [...new Set(all.filter((v) => v !== null && v !== undefined))];
   if (values.length > 0 && values.every((v) => typeof v === "number" || typeof v === "bigint")) return values.map(Number).sort((a, b) => a - b);
   return [...new Set(values.map(String))];
 };
 
-/** The bounds of the drawn rows, for the first fit. Areas use the bounds addMapLayers found. */
-const boundsOfRows = (rows: Rows, layer: MapLayer): [number, number, number, number] | null => {
-  if (!("lng" in layer)) return null;
+/** The bounds of the points, for the first fit */
+const boundsOf = (table: ArrowTable, lngCol: string, latCol: string): [number, number, number, number] | null => {
+  const [xs, ys] = [table.getChild(lngCol)?.toArray() ?? [], table.getChild(latCol)?.toArray() ?? []];
   let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const r of rows) {
-    const [x, y] = [Number(r[layer.lng]), Number(r[layer.lat])];
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+  for (let i = 0; i < xs.length; i++) {
+    const [x, y] = [Number(xs[i]), Number(ys[i])];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || xs[i] === null || ys[i] === null) continue;
     [w, s, e, n] = [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)];
   }
   return w <= e ? [w, s, e, n] : null;
@@ -563,6 +568,31 @@ const click = async (view: MapView, e: Extract<MapInteractor, { select: "click" 
   draw();
 };
 
+/** Select the rows in view. The map's own marks are not filtered by it: they show the view anyway. */
+const extent = async (view: MapView, e: Extract<MapInteractor, { select: "extent" }>): Promise<void> => {
+  const selection = resolve(view.ctx, e.as, () => Selection.intersect());
+  const first = view.layers.find((l) => l.mark.lng && l.mark.lat)?.mark;
+  const columns = e.columns ?? (first ? [first.lng as string, first.lat as string] : null);
+  if (!selection || !columns) throw new Error('The "extent" interactor needs "columns", or a mark with "lng" and "lat" before it');
+  const map = await view.ready;
+  const update = (): void => {
+    const b = view.bounds();
+    if (b)
+      selection.update(
+        clauseIntervals(
+          columns.map((c) => column(c)),
+          [
+            [b[0], b[2]],
+            [b[1], b[3]],
+          ],
+          { source: view, clients: new Set(view.layers) },
+        ),
+      );
+  };
+  map.on("moveend", update);
+  update();
+};
+
 /** queriaMap(options): the element of a map whose marks are Mosaic clients of the coordinator. */
 export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: MapOptions): HTMLElement => {
   const view = new MapView(options, ctx);
@@ -579,6 +609,10 @@ export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: Ma
     }
     if (e.select === "click") {
       void click(view, e, coordinator).catch((err: unknown) => console.error(err));
+      return;
+    }
+    if (e.select === "extent") {
+      void extent(view, e).catch((err: unknown) => console.error(err));
       return;
     }
     if (e.select === "toggle" && last) {
