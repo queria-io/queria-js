@@ -56,7 +56,7 @@ export const drawSpecs = async (
     coordinator,
     extensions: {
       queriaMap: (o: MapOptions) => queriaMap(coordinator, ctx, o),
-      table: (o: TableOptions) => queriaTable(coordinator, o),
+      table: (o: TableOptions) => queriaTable(coordinator, o, options.locale),
     },
   });
   const look = { tone: options.tone, font: options.font, locale: options.locale };

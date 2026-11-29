@@ -20,12 +20,12 @@ const bigintSafe = (_: string, x: unknown) => (typeof x === "bigint" ? x.toStrin
 // Every digit of the shortest text that reads back as the same number, grouped in the locale. Numbers that
 // JavaScript writes with an exponent (under 1e-6, 1e21 and over) keep it, as do ones with more decimals than Intl
 // takes.
-const numberText = (v: number, grouping: boolean): string => {
+const numberText = (v: number, grouping: boolean, locale: string | undefined): string => {
   const plain = String(v);
   const decimals = plain.split(".")[1]?.length ?? 0;
   return /[eE]|NaN|Infinity/.test(plain) || decimals > 20
     ? plain
-    : v.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: grouping });
+    : v.toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: grouping });
 };
 
 // A date at midnight UTC as its day, other times in ISO 8601.
@@ -39,13 +39,13 @@ const dateText = (d: Date): string => {
  * Integers under 10,000 are not grouped, so years read as written; pass grouping false for a column of codes
  * (see isCodeColumn).
  */
-export const cellText = (v: unknown, grouping = true): string =>
+export const cellText = (v: unknown, grouping = true, locale?: string): string =>
   v === null || v === undefined
     ? ""
     : typeof v === "number"
-      ? numberText(v, grouping && !(Number.isInteger(v) && Math.abs(v) < 10000))
+      ? numberText(v, grouping && !(Number.isInteger(v) && Math.abs(v) < 10000), locale)
       : typeof v === "bigint"
-        ? v.toLocaleString(undefined, { useGrouping: grouping && (v >= 10000n || v <= -10000n) })
+        ? v.toLocaleString(locale, { useGrouping: grouping && (v >= 10000n || v <= -10000n) })
         : v instanceof Date
           ? dateText(v)
           : typeof v === "object" ? JSON.stringify(v, bigintSafe) : String(v);
@@ -59,16 +59,51 @@ const link = (url: string): HTMLElement =>
 /** The options of Mosaic's table input, as a spec writes them */
 export type TableOptions = NonNullable<ConstructorParameters<typeof Table>[0]>;
 
-const cellOf = (column: string) => {
+type Format = (v: unknown) => string | HTMLElement;
+
+const cellOf = (column: string, locale: string | undefined): Format => {
   const grouping = !isCodeColumn(column);
-  return (v: unknown): string | HTMLElement => (isLink(v) ? link(v) : cellText(v, grouping));
+  return (v) => {
+    if (isLink(v)) return link(v);
+    const text = cellText(v, grouping, locale);
+    // Mosaic sets a string with innerText, which turns line breaks into <br>. Text and JSON go in a span instead, so
+    // they stay on one line, and its title shows the whole value where the cell ends it with an ellipsis.
+    return typeof v === "string" || (typeof v === "object" && !(v instanceof Date))
+      ? Object.assign(document.createElement("span"), { textContent: text, title: text })
+      : text;
+  };
 };
 
-/** Mosaic's format for every column by its name: Mosaic asks `column in format`, then takes `format[column]`. */
-const format = new Proxy({} as Record<string, (v: unknown) => string | HTMLElement>, {
-  has: () => true,
-  get: (_, column) => cellOf(String(column)),
-});
+/**
+ * Mosaic's format for every column by its name: Mosaic asks `column in format`, then takes `format[column]`. A
+ * function the options give for a column is kept; the other columns get Queria's text.
+ */
+const formatOf = (own: TableOptions["format"], locale: string | undefined): Record<string, Format> =>
+  new Proxy({} as Record<string, Format>, {
+    has: () => true,
+    get: (_, key) => {
+      const column = String(key);
+      const f = own && Object.hasOwn(own, column) ? own[column] : undefined;
+      return typeof f === "function" ? f : cellOf(column, locale);
+    },
+  });
+
+// Mosaic's table queries from the offset it last scrolled to, also when a selection or a param asks for the rows
+// again, and then shows that batch as the first rows. A query that is not the next batch starts from the first row.
+class QueriaTableInput extends Table {
+  override query(filter?: Parameters<Table["query"]>[0]): ReturnType<Table["query"]> {
+    if (!this.isPending) this.offset = 0;
+    return super.query(filter);
+  }
+
+  // A query that fails, such as a sort that a record without a fallback cannot answer, keeps the rows shown and stops
+  // loading more on scroll until the rows are asked for again.
+  override queryError(error: Parameters<Table["queryError"]>[0]): this {
+    this.isPending = false;
+    this.loaded = true;
+    return super.queryError(error);
+  }
+}
 
 const muted = "var(--queria-table-muted,color-mix(in srgb,currentColor 55%,transparent))";
 const STYLE = `
@@ -86,11 +121,12 @@ const STYLE = `
  * grouped from 10,000, except in columns named as codes, IDs or dates (isCodeColumn); http and https addresses are
  * links. The colors follow the page; --queria-table-border, --queria-table-muted, --queria-table-header-background,
  * --queria-table-stripe and --queria-table-link change them, --queria-table-font the font, --queria-table-null the
- * text of NULL (a CSS string, empty by default) and --queria-table-cell-width the widest a cell gets (24em).
+ * text of NULL (a CSS string, empty by default) and --queria-table-cell-width the widest a cell gets (24em). Numbers
+ * are written in `locale`, the browser's by default.
  */
-export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, options: TableOptions): HTMLElement => {
+export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, options: TableOptions, locale?: string): HTMLElement => {
   const element = Object.assign(document.createElement("div"), { className: "queria-table" });
   element.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
-  coordinator.connect(new Table({ format, ...options, element }));
+  coordinator.connect(new QueriaTableInput({ ...options, format: formatOf(options.format, locale), element }));
   return element;
 };

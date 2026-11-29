@@ -62,4 +62,47 @@ it("is Mosaic's table input with Queria's text for each column", () => {
   expect(format.population(13101)).toBe((13101).toLocaleString());
   const a = format.url("https://example.com/a");
   expect(a).toBeInstanceOf(HTMLAnchorElement);
+  const text = format.note("a\nb") as HTMLElement;
+  expect(text.textContent).toBe("a\nb");
+  expect(text.title).toBe("a\nb");
+});
+
+it("keeps a format function the options give, and Queria's text for the other columns", () => {
+  const clients: MosaicClient[] = [];
+  queriaTable({ connect: (c) => clients.push(c) }, { from: "t", format: { pop: () => "own" } });
+  const format = (clients[0] as unknown as { format: Record<string, (v: unknown) => unknown> }).format;
+  expect(format.pop(1)).toBe("own");
+  expect(format.lg_code(13101)).toBe("13101");
+  expect(format.constructor(1)).toBe("1");
+});
+
+it("queries from the first row again unless it is fetching the next batch", () => {
+  const clients: MosaicClient[] = [];
+  queriaTable({ connect: (c) => clients.push(c) }, { from: "t" });
+  const table = clients[0] as Table;
+  table.schema = [{ column: "a" }] as never;
+  table.offset = 200;
+  expect(String(table.query([]))).not.toMatch(/OFFSET 200/);
+  expect(table.offset).toBe(0);
+  table.isPending = true;
+  table.offset = 100;
+  expect(String(table.query([]))).toMatch(/OFFSET 100/);
+});
+
+it("writes numbers in the locale it is given", () => {
+  expect(cellText(1234567.5, true, "de-DE")).toBe("1.234.567,5");
+  const clients: MosaicClient[] = [];
+  queriaTable({ connect: (c) => clients.push(c) }, { from: "t" }, "de-DE");
+  const format = (clients[0] as unknown as { format: Record<string, (v: unknown) => unknown> }).format;
+  expect(format.population(1234567)).toBe("1.234.567");
+});
+
+it("keeps its rows and stops loading on scroll when a query fails", () => {
+  const clients: MosaicClient[] = [];
+  queriaTable({ connect: (c) => clients.push(c) }, { from: "t" });
+  const table = clients[0] as unknown as { isPending: boolean; loaded: boolean; queryError: (e: Error) => unknown };
+  table.isPending = true;
+  table.queryError(new Error("No recorded answer"));
+  expect(table.isPending).toBe(false);
+  expect(table.loaded).toBe(true);
 });
