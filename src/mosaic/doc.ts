@@ -61,6 +61,8 @@ export type RenderedDoc = {
   settled: () => Promise<void>;
   /** The queries of the first view and their answers, with the versions of the datasets, when `record` is set */
   recorded: () => Promise<Recorded>;
+  /** Run SQL on the document's tables, such as the row count of a data, and return the rows */
+  query: (sql: string) => Promise<Record<string, unknown>[]>;
   finalize: () => void;
 };
 
@@ -202,6 +204,7 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
     params: drawn.params,
     settled: drawn.settled,
     recorded: async () => ({ versions: await versions(), answers: { ...recorder?.answers } }),
+    query: async (sql) => (await drawn.coordinator.query(sql)).toArray() as Record<string, unknown>[],
     finalize: () => {
       drawn.finalize();
       // Another document may have been drawn into the element since: leave it there.
