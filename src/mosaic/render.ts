@@ -1,11 +1,21 @@
 // Drawing a document with Mosaic. Loaded on first use, so pages that only run SQL do not load Mosaic and Plot.
-import { Coordinator, type Connector, type Param, type Selection } from "@uwdata/mosaic-core";
+import {
+  Coordinator,
+  type ArrowIPCBytes,
+  type ArrowQueryRequest,
+  type Connector,
+  type ConnectorQueryOptions,
+  type ExecQueryRequest,
+  type Param,
+  type Selection,
+} from "@uwdata/mosaic-core";
 import { astToDOM, parseSpec } from "@uwdata/mosaic-spec";
 import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/look.js";
 import { queriaMap, type MapContext, type MapOptions, type SearchFn } from "../mosaic-map/map.js";
 import { queriaTable, type TableOptions } from "./table.js";
 import { queriaKpi, type KpiOptions } from "./kpi.js";
+import { keptSlider } from "./slider.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
@@ -49,7 +59,18 @@ export type DocApp = {
  * Params, so a selection in one spec filters the others.
  */
 export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<Record<string, unknown>>, options: DrawOptions): DocApp => {
-  const coordinator = new Coordinator(options.connector, { logger: null, preagg: { schema: options.schema } });
+  // The views are drawn at once, and their queries wait until the data are made: the data can take long (attaching
+  // the datasets, an isochrone by car), and the maps and the inputs need none of it to show.
+  const setup = new Coordinator(options.connector, { logger: null });
+  let ready: Promise<void> = Promise.resolve();
+  function query(req: ArrowQueryRequest, o?: ConnectorQueryOptions): Promise<ArrowIPCBytes>;
+  function query(req: ExecQueryRequest, o?: ConnectorQueryOptions): Promise<void>;
+  async function query(req: ArrowQueryRequest | ExecQueryRequest, o?: ConnectorQueryOptions): Promise<ArrowIPCBytes | void> {
+    await ready;
+    return req.type === "exec" ? options.connector.query(req, o) : options.connector.query(req, o);
+  }
+  const gated: Connector = { query };
+  const coordinator = new Coordinator(gated, { logger: null, preagg: { schema: options.schema } });
   const active = new Map<string, Param<unknown> | Selection>();
   const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [], pending: new Set(), functions: options.functions };
   const api = createAPIContext({
@@ -58,6 +79,7 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
       queriaMap: (o: MapOptions) => queriaMap(coordinator, ctx, o),
       table: (o: TableOptions) => queriaTable(coordinator, o, options.locale),
       kpi: (o: KpiOptions) => queriaKpi(coordinator, o, options.locale, active),
+      slider: (o: Parameters<typeof keptSlider>[1]) => keptSlider(coordinator, o),
     },
   });
   const look = { tone: options.tone, font: options.font, locale: options.locale };
@@ -67,16 +89,19 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
   const drawnInto: HTMLElement[] = [];
   // Before the first draw the Params are not made yet: their values are the declared ones.
   const valueOf = (p: string): unknown => (active.has(p) ? paramValue(active.get(p)) : declaredValue(params, p));
-  const compute = async (name: string, d: ComputeData): Promise<void> => {
+  const functionOf = (name: string, d: ComputeData): ComputeFn => {
     const found = options.functions?.[d.fn];
-    const fn = found && "columns" in found ? found : undefined;
-    if (!fn) throw new Error(`No function "${d.fn}" with "columns" for the data "${name}"`);
+    if (found && "columns" in found) return found;
+    throw new Error(`No function "${d.fn}" with "columns" for the data "${name}"`);
+  };
+  const compute = async (name: string, d: ComputeData, c: Coordinator = coordinator): Promise<void> => {
+    const fn = functionOf(name, d);
     const args = argValues(d.args, valueOf);
     // Until every arg has a value, the table is there with no rows.
     const rows = Object.values(args).some((v) => v === null || v === undefined)
       ? []
-      : await fn.run(args, { query: (sql) => coordinator.query(sql) as Promise<ComputeTable> });
-    for (const sql of tableStatements(name, fn.columns, rows)) await coordinator.exec(sql);
+      : await fn.run(args, { query: (sql) => c.query(sql) as Promise<ComputeTable> });
+    for (const sql of tableStatements(name, fn.columns, rows)) await c.exec(sql);
   };
   // A change of an arg computes the table again, makes the data that read it again, and queries every view again.
   // Params set together, such as the longitude and latitude of a click, compute once.
@@ -117,10 +142,19 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
     const fresh = Object.entries(usedData(data, specs)).filter(([name]) => !made.has(name));
     const computed = fresh.filter((e): e is [string, ComputeData] => isCompute(e[1]));
     const tables = Object.fromEntries(fresh.filter(([, d]) => !isCompute(d)).map(([name, d]) => [name, { replace: true, ...d }]));
-    // The tables are there before Mosaic makes the data that read them.
-    for (const [name, d] of computed) await compute(name, d);
+    computed.forEach(([name, d]) => functionOf(name, d));
+    // The computed tables are there before Mosaic makes the data that read them. The views' queries wait for both.
+    const making = ready
+      .catch(() => undefined)
+      .then(async () => {
+        for (const [name, d] of computed) await compute(name, d, setup);
+        await astToDOM(parseSpec({ data: tables, vconcat: [] } as never), { api: createAPIContext({ coordinator: setup }) } as never);
+      });
+    ready = making;
+    // A view whose query fails shows the error; `settled` waits for the data.
+    running = running.then(() => making).catch((e: unknown) => console.error(e));
     // Params already made are kept: Mosaic makes only the ones it has not.
-    const ast = parseSpec({ data: tables, params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
+    const ast = parseSpec({ params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
     const { element } = await astToDOM(ast, { api, params: active } as never);
     fresh.forEach(([name]) => made.add(name));
     if (first) setValues(active, values);

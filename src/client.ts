@@ -199,36 +199,6 @@ export const useSchemaSql = (schema: string): string => {
 const arrowIpc = (conn: AsyncDuckDBConnection, sql: string): Promise<Uint8Array> =>
   conn.useUnsafe((bindings, id) => bindings.runQuery(id, sql));
 
-/** Arrow's type id of DECIMAL. */
-const DECIMAL = 7;
-
-type ArrowTable = { schema: { fields: { name: string; type: { typeId: number; scale?: number } }[] }; toArray(): unknown[] };
-
-/**
- * The rows of an Arrow table as plain objects. DECIMAL comes as an integer scaled by 10^scale, so it is divided
- * back (1.5 in a DECIMAL(9,1) would otherwise be 15).
- */
-export const plainRows = (table: ArrowTable): Record<string, unknown>[] => {
-  const scales = table.schema.fields.flatMap((f) => (f.type.typeId === DECIMAL && f.type.scale ? [[f.name, 10 ** f.type.scale] as const] : []));
-  return table.toArray().map((r) => {
-    const row = plain(r) as Record<string, unknown>;
-    return scales.length === 0
-      ? row
-      : { ...row, ...Object.fromEntries(scales.map(([k, d]) => [k, typeof row[k] === "number" ? row[k] / d : row[k]])) };
-  });
-};
-
-/** Convert Arrow values to plain JS: lists to arrays, structs to objects, BIGINT and HUGEINT to number. */
-export const plain = (v: unknown): unknown => {
-  if (typeof v === "bigint") return Number(v);
-  if (v === null || typeof v !== "object") return v;
-  if (Array.isArray(v)) return v.map(plain);
-  // 128-bit integers come as Arrow big numbers (typed arrays); BLOBs stay Uint8Array.
-  if (ArrayBuffer.isView(v)) return Symbol.for("isArrowBigNum") in v ? Number(String(v)) : v;
-  if ("toJSON" in v && typeof v.toJSON === "function") return plain(v.toJSON());
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
-};
-
 /**
  * What to try after an SQL error: declare a dataset the SQL seems to read, allow a host the page blocked,
  * or look up the table names on the pages of the datasets it reads.
@@ -358,7 +328,12 @@ export const connect = ({ datasets, apiUrl = API, wasmUrl = WASM, token }: Conne
     }
   };
 
-  const sql = <T,>(query: string): Promise<T[]> => run(query, async (conn) => plainRows(await conn.query(query)) as T[]);
+  // flechette decodes DECIMAL, BIGINT and HUGEINT to numbers, lists to arrays and structs to objects.
+  const sql = <T,>(query: string): Promise<T[]> =>
+    run(query, async (conn) => {
+      const { tableFromIPC } = await import("@uwdata/flechette");
+      return tableFromIPC(await arrowIpc(conn, query)).toArray() as T[];
+    });
 
   const arrow = (query: string, { schema }: { schema?: string } = {}): Promise<Uint8Array> => run(query, (conn) => arrowIpc(conn, query), schema);
 

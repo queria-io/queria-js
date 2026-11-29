@@ -1,7 +1,8 @@
 // A map as an SVG image: the map's canvas (with deck.gl's points drawn into it) as a picture, and the legend and the
 // map's attribution drawn as SVG over it, as they look on the page. Browsers only.
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { formatNumber, legendShown, mix, type LegendEntry } from "./layers.js";
+import { formatNumber, legendShown, type LegendEntry } from "./layers.js";
+import { mix } from "./palette.js";
 import { mapOf } from "./map.js";
 import type { Tone } from "./tone.js";
 

@@ -29,3 +29,14 @@ export const PALETTES = {
   grays: ["#cbd5e1", "#1e293b"],
 } as const satisfies Record<string, readonly [string, string]>;
 export type Palette = keyof typeof PALETTES;
+
+const hex = (rgb: readonly number[]): string => `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
+const rgb = (color: string): number[] => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+
+/** The color at t (0 to 1) along the stops. */
+export const mix = (stops: readonly string[], t: number): string => {
+  const n = stops.length - 1;
+  const i = Math.min(n - 1, Math.max(0, Math.floor(t * n)));
+  const [a, b] = [rgb(stops[i]), rgb(stops[i + 1])];
+  return hex(a.map((v, k) => v + (b[k] - v) * (t * n - i)));
+};

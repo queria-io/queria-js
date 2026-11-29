@@ -1,5 +1,6 @@
 // Queria's look for Mosaic specs, laid over the spec before Mosaic reads it: gray marks, the Queria purple for what
-// is highlighted, the page's font, and number formats by name. It changes no value the spec sets itself.
+// is highlighted, blue for amounts and red to blue around 0 for signs, the page's font, and number formats by name. It changes no value the spec sets itself.
+import { DIVERGING, mix, RAMP } from "../mosaic-map/palette.js";
 import { TONES, type Tone } from "../render/look.js";
 
 type Spec = Record<string, unknown>;
@@ -50,6 +51,18 @@ export type LookOptions = { tone?: Tone; font?: string; locale?: string };
 const withFormats = (o: Spec, locale?: string): Spec =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [k, FORMAT_KEY.test(k) && isFormat(v) ? formatOf(v, locale) : v]));
 
+/**
+ * The colors of numbers, as the map colors them: light to dark blue, or red below 0 and blue above on a diverging
+ * scale ("colorScale": "diverging" or "colorPivot"). Plot reads interpolate only for numbers, so categories keep
+ * Plot's colors. A spec that sets its own colors keeps them.
+ */
+const numberColors = (spec: Spec): Spec => {
+  if (["colorScheme", "colorRange", "colorInterpolate"].some((k) => k in spec)) return {};
+  const diverging = "colorPivot" in spec || (typeof spec.colorScale === "string" && spec.colorScale.startsWith("diverging"));
+  const stops = diverging ? DIVERGING : RAMP;
+  return { colorInterpolate: (t: number) => mix(stops, Math.min(1, Math.max(0, t))) };
+};
+
 /** A plot's marks and interactors in Queria's look. */
 const lookOfPlot = (entries: unknown[], { tone = "light", locale }: LookOptions): unknown[] => {
   const { fg, base, accent } = TONES[tone];
@@ -86,7 +99,7 @@ export const withLook = (spec: Spec, options: LookOptions = {}): Spec => {
   const { tone = "light", font = "system-ui, sans-serif", locale } = options;
   if (Array.isArray(spec.plot)) {
     const style = { fontFamily: font, fontSize: "11px", color: TONES[tone].muted, background: "transparent" };
-    return { ...withFormats(spec, locale), style: isObject(spec.style) ? { ...style, ...spec.style } : (spec.style ?? style), plot: lookOfPlot(spec.plot, options) };
+    return { ...numberColors(spec), ...withFormats(spec, locale), style: isObject(spec.style) ? { ...style, ...spec.style } : (spec.style ?? style), plot: lookOfPlot(spec.plot, options) };
   }
   if (Array.isArray(spec.map)) {
     const { map, ...attributes } = spec;

@@ -180,6 +180,8 @@ class MapView {
   readonly ready: Promise<MapLibreMap>;
   private legend: HTMLElement | null = null;
   private fitted: boolean;
+  /** Whether a search box is over the top left corner, where the legend then gives way to the bottom left */
+  searched = false;
   /** The map once its style has loaded */
   current: MapLibreMap | null = null;
 
@@ -231,15 +233,22 @@ class MapView {
   drawLegend(): void {
     this.legend?.remove();
     const entries = this.entries();
-    this.legend = legendElement(entries, this.ctx.tone, { locale: this.ctx.locale });
+    this.legend = legendElement(entries, this.ctx.tone, { locale: this.ctx.locale, corner: this.searched ? "bottom-left" : "top-left" });
     if (this.legend) this.element.appendChild(this.legend);
   }
 
-  /** Fit the map to the rows once, unless the spec sets the center. `now` fits a map that is ready at once. */
-  fit(bounds: [number, number, number, number] | null, now = false): void {
+  /**
+   * Fit the map to the rows once, unless the spec sets the center. `now` fits a map that is ready at once. `minZoom`
+   * keeps the camera at a zoom the rows are drawn at, such as that of the boundary tiles of their areas: cities have no
+   * tiles below zoom 4, where all of Japan fits a map narrower than about 1,000 pixels.
+   */
+  fit(bounds: [number, number, number, number] | null, now = false, minZoom = 0): void {
     if (this.fitted || !bounds) return;
     this.fitted = true;
-    const go = (m: MapLibreMap) => m.fitBounds(bounds, { padding: 24, maxZoom: 14, duration: 0 });
+    const go = (m: MapLibreMap) => {
+      const camera = m.cameraForBounds(bounds, { padding: 24, maxZoom: 14 });
+      if (camera) m.jumpTo({ ...camera, zoom: Math.max(camera.zoom ?? minZoom, minZoom) });
+    };
     if (now && this.current) go(this.current);
     else void this.ready.then(go);
   }
@@ -439,7 +448,9 @@ class LayerClient extends MosaicClient {
     this.rows = rows;
     this.added = await addMapLayers(map, [{ layer, rows, id: this.id, index: this.index }], { locale: this.view.ctx.locale });
     this.view.drawLegend();
-    if (!grid) this.view.fit(this.added.bounds ?? null);
+    // Areas are drawn from the boundary tiles, which have no tiles below their source's minzoom.
+    const minZoom = m.mark === "area" ? (map.getSource(boundarySource(m.area as AreaLevel))?.minzoom ?? 0) : 0;
+    if (!grid) this.view.fit(this.added.bounds ?? null, false, minZoom);
   }
 
   /** The position of the point drawn by deck.gl under the pixel, if any */
@@ -610,6 +621,8 @@ const searchBox = (view: MapView, fn: SearchFn, coordinator: Coordinator, pick: 
   list.style.cssText = "margin:4px 0 0;padding:0;list-style:none;background:#fff;color:#18181b;border-radius:6px;box-shadow:0 2px 6px rgb(0 0 0/.15);max-height:240px;overflow:auto";
   box.append(input, list);
   view.element.append(box);
+  view.searched = true;
+  view.drawLegend();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
   input.addEventListener("input", () => {
