@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { gridRows, meshOf } from "./points.js";
+import { describe, expect, it } from "vitest";
+import { gridRows, meshOf, withTransform } from "./points.js";
 
 it("the grid uses the 1st, 2nd and 3rd level of the grid square codes as the map zooms in", () => {
   expect(meshOf(4)).toEqual([2 / 3, 1]);
@@ -12,4 +12,20 @@ it("grid rows become the squares of the grid square codes", () => {
   const [r] = gridRows([{ iy: 53, ix: 139, count: 3 }], meshOf(4));
   expect(r.count).toBe(3);
   expect((r.geometry as { coordinates: number[][][] }).coordinates[0][0]).toEqual([139, 35.333333]);
+});
+
+describe("withTransform", () => {
+  it("reads the camera's transform on a map without one, as MapLibre 6 has", () => {
+    const camera = { transform: { height: 300 } };
+    const map: { _camera: typeof camera; transform?: { height: number } } = { _camera: camera };
+    withTransform(map);
+    camera.transform = { height: 400 };
+    expect(map.transform?.height).toBe(400);
+  });
+
+  it("keeps the transform of a map that has one", () => {
+    const map = { transform: { height: 300 }, _camera: { transform: { height: 1 } } };
+    withTransform(map);
+    expect(map.transform.height).toBe(300);
+  });
 });
