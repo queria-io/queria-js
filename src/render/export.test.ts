@@ -18,6 +18,11 @@ describe("withFooter", () => {
     expect(svg).toContain('fill="#ffffff"');
   });
 
+  it("writes the word before the sources in the page's language", () => {
+    expect(withFooter(chart, sources, "light", "sans-serif", "ja")).toContain("出典: e-Stat");
+    expect(withFooter(chart, sources, "light", "sans-serif", "en")).toContain("Source: e-Stat");
+  });
+
   it("squeezes a long line to fit", () => {
     const many = Array.from({ length: 20 }, (_, i) => ({ ...sources[0], title: `データセット${i}` }));
     expect(withFooter(chart, many, "dark", "sans-serif")).toContain('lengthAdjust="spacingAndGlyphs"');

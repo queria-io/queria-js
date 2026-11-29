@@ -43,3 +43,17 @@ it("hashOf is stable and short", () => {
   expect(hashOf("x")).not.toBe(hashOf("y"));
   expect(hashOf("x")).toMatch(/^[0-9a-z]{14}$/);
 });
+
+describe("withLook colors", () => {
+  const interpolate = (spec: Record<string, unknown>) => (withLook({ plot: [], ...spec }).colorInterpolate as ((t: number) => string) | undefined);
+  it("colors numbers light to dark blue", () => {
+    expect([0, 1].map(interpolate({})!)).toEqual(["#c6dbef", "#08519c"]);
+  });
+  it("colors a diverging scale red below 0, white at 0 and blue above", () => {
+    expect([0, 0.5, 1].map(interpolate({ colorScale: "diverging" })!)).toEqual(["#b2182b", "#f7f7f7", "#2166ac"]);
+    expect(interpolate({ colorPivot: 0 })!(0)).toBe("#b2182b");
+  });
+  it("keeps the spec's own colors", () => {
+    expect(interpolate({ colorScheme: "viridis" })).toBeUndefined();
+  });
+});

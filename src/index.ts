@@ -1,8 +1,6 @@
 export {
   closeAll,
   connect,
-  plain,
-  plainRows,
   shareLink,
   sharePayload,
   type Connection,

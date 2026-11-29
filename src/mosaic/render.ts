@@ -1,5 +1,14 @@
 // Drawing a document with Mosaic. Loaded on first use, so pages that only run SQL do not load Mosaic and Plot.
-import { Coordinator, type Connector, type Param, type Selection } from "@uwdata/mosaic-core";
+import {
+  Coordinator,
+  type ArrowIPCBytes,
+  type ArrowQueryRequest,
+  type Connector,
+  type ConnectorQueryOptions,
+  type ExecQueryRequest,
+  type Param,
+  type Selection,
+} from "@uwdata/mosaic-core";
 import { astToDOM, parseSpec } from "@uwdata/mosaic-spec";
 import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/look.js";
@@ -7,6 +16,7 @@ import { queriaMap, type MapContext, type MapOptions, type SearchFn } from "../m
 import { queriaTable, type TableOptions } from "./table.js";
 import { queriaKpi, queriaValue, type KpiOptions } from "./kpi.js";
 import type { ValueOptions } from "./value.js";
+import { keptSlider } from "./slider.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
@@ -52,7 +62,18 @@ export const drawSpecs = async (
   params: Readonly<Record<string, unknown>>,
   options: DrawOptions,
 ): Promise<Drawn> => {
-  const coordinator = new Coordinator(options.connector, { logger: null, preagg: { schema: options.schema } });
+  // The views are drawn at once, and their queries wait until the data are made: the data can take long (attaching
+  // the datasets, an isochrone by car), and the maps and the inputs need none of it to show.
+  const setup = new Coordinator(options.connector, { logger: null });
+  let made: Promise<void> = Promise.resolve();
+  function query(req: ArrowQueryRequest, o?: ConnectorQueryOptions): Promise<ArrowIPCBytes>;
+  function query(req: ExecQueryRequest, o?: ConnectorQueryOptions): Promise<void>;
+  async function query(req: ArrowQueryRequest | ExecQueryRequest, o?: ConnectorQueryOptions): Promise<ArrowIPCBytes | void> {
+    await made;
+    return req.type === "exec" ? options.connector.query(req, o) : options.connector.query(req, o);
+  }
+  const gated: Connector = { query };
+  const coordinator = new Coordinator(gated, { logger: null, preagg: { schema: options.schema } });
   const active = new Map<string, Param<unknown> | Selection>();
   const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [], pending: new Set(), functions: options.functions };
   const api = createAPIContext({
@@ -62,6 +83,7 @@ export const drawSpecs = async (
       table: (o: TableOptions) => queriaTable(coordinator, o, options.locale),
       kpi: (o: KpiOptions) => queriaKpi(coordinator, o, options.locale, active),
       value: (o: ValueOptions) => queriaValue(coordinator, o, options.locale, active),
+      slider: (o: Parameters<typeof keptSlider>[1]) => keptSlider(coordinator, o),
     },
   });
   const look = { tone: options.tone, font: options.font, locale: options.locale };
@@ -69,27 +91,43 @@ export const drawSpecs = async (
   const used = usedData(data, specs);
   const computed = Object.entries(used).filter((e): e is [string, ComputeData] => isCompute(e[1]));
   const tables = Object.fromEntries(Object.entries(used).filter(([, d]) => !isCompute(d)).map(([name, d]) => [name, { replace: true, ...d }]));
-  const compute = async (name: string, d: ComputeData, value: (param: string) => unknown): Promise<void> => {
+  const functionOf = (name: string, d: ComputeData): ComputeFn => {
     const found = options.functions?.[d.fn];
-    const fn = found && "columns" in found ? found : undefined;
-    if (!fn) throw new Error(`No function "${d.fn}" with "columns" for the data "${name}"`);
+    if (found && "columns" in found) return found;
+    throw new Error(`No function "${d.fn}" with "columns" for the data "${name}"`);
+  };
+  const compute = async (name: string, d: ComputeData, value: (param: string) => unknown, c: Coordinator = coordinator): Promise<void> => {
+    const fn = functionOf(name, d);
     const args = argValues(d.args, value);
     // Until every arg has a value, the table is there with no rows.
     const rows = Object.values(args).some((v) => v === null || v === undefined)
       ? []
-      : await fn.run(args, { query: (sql) => coordinator.query(sql) as Promise<ComputeTable> });
-    for (const sql of tableStatements(name, fn.columns, rows)) await coordinator.exec(sql);
+      : await fn.run(args, { query: (sql) => c.query(sql) as Promise<ComputeTable> });
+    for (const sql of tableStatements(name, fn.columns, rows)) await c.exec(sql);
   };
-  // The tables are there before Mosaic makes the data that read them.
-  for (const [name, d] of computed) await compute(name, d, (p) => declaredValue(params, p));
+  // Computes the table again, makes the data that read it again, and queries every view again.
+  const recompute = async (name: string, d: ComputeData, value: (param: string) => unknown): Promise<void> => {
+    await compute(name, d, value);
+    for (const r of readersOf(data, name).filter((n) => n in tables))
+      await coordinator.exec(`CREATE OR REPLACE TABLE "${r}" AS ${String(used[r].query)}`);
+    coordinator.clear({ clients: false, cache: true });
+    [...coordinator.clients].forEach((c) => void c.requestQuery());
+  };
+  computed.forEach(([name, d]) => functionOf(name, d));
+  // The computed tables are there before Mosaic makes the data that read them.
+  made = (async () => {
+    for (const [name, d] of computed) await compute(name, d, (p) => declaredValue(params, p), setup);
+    const data = parseSpec({ data: tables, vconcat: [] } as never);
+    await astToDOM(data, { api: createAPIContext({ coordinator: setup }) } as never);
+  })();
   const { params: declared, values } = splitValues(params);
-  const ast = parseSpec({ data: tables, params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
+  const ast = parseSpec({ params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
   const { element } = await astToDOM(ast, { api, params: active } as never);
   setValues(active, values);
-  // A change of an arg computes the table again, makes the data that read it again, and queries every view again.
-  // Params set together, such as the longitude and latitude of a click, compute once.
+  // A view whose query fails shows the error; `settled` waits for the data.
+  let running = made.catch((e: unknown) => console.error(e));
+  // A change of an arg computes again. Params set together, such as the longitude and latitude of a click, compute once.
   let changed = false;
-  let running = Promise.resolve();
   const queued = new Set<string>();
   computed.forEach(([name, d]) =>
     argParams(d.args).forEach((p) =>
@@ -101,11 +139,7 @@ export const drawSpecs = async (
         running = running
           .then(async () => {
             queued.delete(name);
-            await compute(name, d, (q) => paramValue(active.get(q)));
-            for (const r of readersOf(data, name).filter((n) => n in tables))
-              await coordinator.exec(`CREATE OR REPLACE TABLE "${r}" AS ${String(used[r].query)}`);
-            coordinator.clear({ clients: false, cache: true });
-            [...coordinator.clients].forEach((c) => void c.requestQuery());
+            await recompute(name, d, (q) => paramValue(active.get(q)));
           })
           .catch((e: unknown) => console.error(e));
       }),
