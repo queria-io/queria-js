@@ -133,6 +133,16 @@ const resolve = <T extends Param<unknown> | Selection>(ctx: MapContext, ref: str
   return made;
 };
 
+/** The maps drawn, by their element, for their images */
+const views = new WeakMap<HTMLElement, MapView>();
+
+/** The MapLibre map of a map element, once its style has loaded, and what its legend shows */
+export const mapOf = async (el: HTMLElement): Promise<{ map: MapLibreMap; entries: AddedMapLayer[]; tone: Tone; locale?: string } | null> => {
+  const view = views.get(el);
+  if (!view) return null;
+  return { map: await view.ready, entries: view.entries(), tone: view.ctx.tone, locale: view.ctx.locale };
+};
+
 /** The shared map: one MapLibre map, the legend of every layer, and the first fit to the rows. */
 class MapView {
   readonly element: HTMLDivElement;
@@ -148,6 +158,7 @@ class MapView {
     readonly ctx: MapContext,
   ) {
     this.element = Object.assign(document.createElement("div"), { className: "queria-map" });
+    views.set(this.element, this);
     this.element.style.cssText = `position:relative;width:100%;height:${options.height ? `${options.height}px` : "var(--queria-map-height,400px)"}`;
     this.fitted = options.lng !== undefined && options.lat !== undefined;
     this.ready = this.start();
@@ -182,9 +193,14 @@ class MapView {
     return this.current?.getZoom() ?? 4;
   }
 
+  /** What the legend shows */
+  entries(): AddedMapLayer[] {
+    return this.layers.flatMap((l) => l.legend());
+  }
+
   drawLegend(): void {
     this.legend?.remove();
-    const entries = this.layers.flatMap((l) => l.legend());
+    const entries = this.entries();
     this.legend = legendElement(entries, this.ctx.tone, { locale: this.ctx.locale });
     if (this.legend) this.element.appendChild(this.legend);
   }
