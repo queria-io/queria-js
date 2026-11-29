@@ -3,7 +3,7 @@ import { fetchFrom } from "./fetch.js";
 
 /** Rows as objects */
 export type Rows = readonly Record<string, unknown>[];
-import { DIVERGING, LAYER_COLORS, LINE_RAMP, OTHER, type Palette, PALETTES, RAMP, SERIES } from "./palette.js";
+import { DIVERGING, LAYER_COLORS, LINE_RAMP, mix, OTHER, type Palette, PALETTES, RAMP, SERIES } from "./palette.js";
 
 export type AreaLevel = "prefecture" | "city" | "small_area";
 
@@ -60,17 +60,6 @@ export const areaCode = (area: AreaLevel, value: unknown): string | null => {
   if (area === "small_area") return text.length === 8 || text.length === 10 ? `0${text}` : text;
   const digits = area === "prefecture" ? 2 : 5;
   return text.length >= digits ? text.slice(0, digits) : text.padStart(digits, "0");
-};
-
-const hex = (rgb: readonly number[]): string => `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
-const rgb = (color: string): number[] => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
-
-/** The color at t (0 to 1) along the stops. */
-export const mix = (stops: readonly string[], t: number): string => {
-  const n = stops.length - 1;
-  const i = Math.min(n - 1, Math.max(0, Math.floor(t * n)));
-  const [a, b] = [rgb(stops[i]), rgb(stops[i + 1])];
-  return hex(a.map((v, k) => v + (b[k] - v) * (t * n - i)));
 };
 
 /** A CSS gradient along the stops from `from` to `to` (0 to 1), with the colors in between. */
