@@ -13,3 +13,4 @@ type TableModule = typeof import("./table.js");
 export const tableAnswers = async (...args: Parameters<TableModule["tableAnswers"]>): Promise<Answers> =>
   (await import("./table.js")).tableAnswers(...args);
 export type { KpiOptions } from "./kpi.js";
+export { splitTextValues, textValues, type TextValue, type ValueOptions, type ValueSpec } from "./value.js";
