@@ -10,7 +10,7 @@ Declare every dataset the SQL reads by its fully qualified name (`handle/name`).
 
 ## Documents with linked views
 
-`renderDoc` draws a document whose charts, maps, inputs and tables are [Mosaic](https://idl.uw.edu/mosaic/) specs. The document's `data` become tables in DuckDB once, and its `params` (Mosaic's Params and Selections) are shared by every block, so a selection in one block filters the others.
+`renderDoc` draws a document whose charts, maps, inputs and tables are [Mosaic](https://idl.uw.edu/mosaic/) specs. The document's `data` become tables in DuckDB once, and its `params` (Mosaic's Params and Selections) are shared by every block, so a selection in one block filters the others. A Selection can start with a value, so a highlight shows some rows before anything is clicked: `{"select": "single", "value": {"pref": ["東京都"]}}` (the values of each column, row by row).
 
 ```ts
 import { connect, renderDoc } from "queria";

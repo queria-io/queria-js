@@ -7,6 +7,7 @@ import { queriaMap, type MapContext, type MapOptions } from "../mosaic-map/map.j
 import { queriaTable, type TableInputOptions } from "./table.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
+import { setValues, splitValues } from "./selection-value.js";
 
 type Spec = Record<string, unknown>;
 
@@ -76,8 +77,10 @@ export const drawSpecs = async (
   };
   // The tables are there before Mosaic makes the data that read them.
   for (const [name, d] of computed) await compute(name, d, (p) => declaredValue(params, p));
-  const ast = parseSpec({ data: tables, params, vconcat: specs } as never, { inputs: INPUTS } as never);
+  const { params: declared, values } = splitValues(params);
+  const ast = parseSpec({ data: tables, params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
   const { element } = await astToDOM(ast, { api, params: active } as never);
+  setValues(active, values);
   // A change of an arg computes the table again, makes the data that read it again, and queries every view again.
   // Params set together, such as the longitude and latitude of a click, compute once.
   let changed = false;
