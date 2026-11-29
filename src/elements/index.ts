@@ -128,14 +128,25 @@ export class QueriaPoweredBy extends HTMLElement {
 export class QueriaDoc extends HTMLElement {
   static observedAttributes = ["datasets", "doc", "src", "recorded", "api-url", "theme", "cooperative-gestures"];
   #run = 0;
+  #pending = false;
   #finalize: (() => void) | null = null;
 
   connectedCallback() {
-    void this.#draw();
+    this.#schedule();
   }
 
   attributeChangedCallback() {
-    if (this.isConnected) void this.#draw();
+    if (this.isConnected) this.#schedule();
+  }
+
+  /** Draw once per task: an upgrade calls attributeChangedCallback for every attribute, then connectedCallback. */
+  #schedule() {
+    if (this.#pending) return;
+    this.#pending = true;
+    queueMicrotask(() => {
+      this.#pending = false;
+      if (this.isConnected) void this.#draw();
+    });
   }
 
   disconnectedCallback() {

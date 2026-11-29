@@ -55,12 +55,12 @@ await renderDoc(el, {
 Load the elements from jsDelivr. MapLibre and DuckDB WASM are loaded from the same CDN when a map or a query first needs them, so a single HTML file is enough.
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/npm/queria@0.24/elements/define/+esm"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/queria@0.25/elements/define/+esm"></script>
 
 <queria-doc datasets="queria/e_stat" src="doc.json"></queria-doc>
 ```
 
-`src` loads the document from a URL; `doc` takes it as JSON instead. `cooperative-gestures` keeps the wheel and one finger for scrolling the page over its maps, for maps inside a feed or a chat. In a module script, import the functions from `https://cdn.jsdelivr.net/npm/queria@0.24/+esm`.
+`src` loads the document from a URL; `doc` takes it as JSON instead. `cooperative-gestures` keeps the wheel and one finger for scrolling the page over its maps, for maps inside a feed or a chat. In a module script, import the functions from `https://cdn.jsdelivr.net/npm/queria@0.25/+esm`.
 
 ## HTML with a bundler
 
@@ -132,7 +132,7 @@ Pages with a Content Security Policy, such as apps inside AI chats, must allow t
 - `style-src`: `https://cdn.jsdelivr.net` (maplibre-gl's CSS, for maps)
 - `img-src`: `data:` and `blob:` (for maps)
 
-Where the page cannot reach these hosts at all, get the rows elsewhere (for example from Queria's MCP server) and draw them without SQL: `renderTable(el, rows)`, `<queria-table rows='[...]'>`, or a document with recorded answers. Declare the datasets the rows came from in `datasets` so their sources are shown.
+Where the page cannot run SQL, get the rows elsewhere (for example from Queria's MCP server) and draw them without SQL: `<queria-table rows='[...]'>`, with the datasets the rows came from in `datasets`, reads only the sources of those datasets from `https://api.queria.io` and shows them under the table. Where the page cannot reach any of these hosts, `renderTable(el, rows)` draws the rows, and `renderDoc(el, doc, { recorded })` without a connection draws a document from its recorded answers; show the sources and licenses of the datasets yourself.
 
 ## License
 
