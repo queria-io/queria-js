@@ -122,10 +122,11 @@ export class QueriaPoweredBy extends HTMLElement {
  * <queria-doc datasets="queria/reinfolib" doc='{"data": {...}, "params": {...}, "blocks": [...]}'>
  * Draws a document: its blocks share Mosaic's data and params, so a selection in one filters the others. `src` loads
  * the document from a URL instead, and `recorded` loads recorded answers from a URL, so the first view needs no DuckDB.
+ * `cooperative-gestures` keeps the wheel and one finger for scrolling the page over its maps.
  * The sources of the datasets are shown under it.
  */
 export class QueriaDoc extends HTMLElement {
-  static observedAttributes = ["datasets", "doc", "src", "recorded", "api-url", "theme"];
+  static observedAttributes = ["datasets", "doc", "src", "recorded", "api-url", "theme", "cooperative-gestures"];
   #run = 0;
   #finalize: (() => void) | null = null;
 
@@ -164,7 +165,12 @@ export class QueriaDoc extends HTMLElement {
       const sources = await conn.sources();
       if (run !== this.#run) return;
       this.innerHTML = `<div></div>${attributionHtml(sources)}`;
-      const drawn = await renderDoc(this.firstElementChild as HTMLElement, doc, { connection: conn, recorded, theme: themeOf(attr("theme")) });
+      const drawn = await renderDoc(this.firstElementChild as HTMLElement, doc, {
+        connection: conn,
+        recorded,
+        theme: themeOf(attr("theme")),
+        cooperativeGestures: attr("cooperative-gestures") !== null,
+      });
       if (run !== this.#run) return drawn.finalize();
       this.#finalize = drawn.finalize;
     } catch (e) {

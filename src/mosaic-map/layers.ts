@@ -566,8 +566,9 @@ export const loadMaplibre = async (): Promise<Maplibre> => {
 };
 
 /**
- * The id of the layer that draws the rows. Listen to it for clicks: `map.on("click", ROWS_LAYER, ...)`.
- * Geometries add `${ROWS_LAYER}-line` and `${ROWS_LAYER}-point`. A feature's `code` property is its area code;
+ * An id to give a layer of addMapLayers (`{ layer, rows, id: ROWS_LAYER }`), to listen to it for clicks:
+ * `map.on("click", ROWS_LAYER, ...)`. Without an id, layers are named `${ROWS_LAYER}-<n>`.
+ * Geometries add `<id>-line` and `<id>-point`. A feature's `code` property is its area code;
  * for points and geometries, its `row` property is the index of its row.
  */
 export const ROWS_LAYER = "queria-rows";

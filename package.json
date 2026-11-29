@@ -1,7 +1,7 @@
 {
   "name": "queria",
   "version": "0.0.0-semantic-release",
-  "description": "Query and visualize Queria open data in the browser with DuckDB WASM, Mosaic, Vega-Lite and MapLibre",
+  "description": "Query and visualize Queria open data in the browser with DuckDB WASM, Mosaic and MapLibre",
   "license": "MIT",
   "repository": {
     "type": "git",

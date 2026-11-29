@@ -1,13 +1,8 @@
 import "maplibre-gl/dist/maplibre-gl.css";
-import maplibregl from "maplibre-gl";
-import { Protocol } from "pmtiles";
 import { createRoot } from "react-dom/client";
 import "../src/elements/define.js";
 import type { Doc as DocValue } from "../src/mosaic/doc.js";
 import { Doc, Kpi, QueriaProvider, Table } from "../src/react/index.js";
-
-// Until Queria's map style is published, read the boundary tiles as PMTiles (see style.json).
-maplibregl.addProtocol("pmtiles", new Protocol().tile);
 
 const tokyo = `
 SELECT area AS lg_code, any_value(value) AS population FROM e_stat.ssds.a_municipal_population
