@@ -1,7 +1,6 @@
 export { attributionHtml } from "./attribution.js";
 export { toneOf, type Tone, type Rows } from "./look.js";
 export { poweredByHtml } from "./poweredBy.js";
-export { cellText, isCodeColumn, isLink, numericColumns, renderTable, type TableOptions } from "./table.js";
 export {
   addMapLayers,
   areaCode,

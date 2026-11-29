@@ -98,11 +98,9 @@ Under each table and number that ran SQL, a folded "SQL" section shows the query
 
 ## Tables
 
-```html
-<queria-table datasets="queria/e_stat" sql="SELECT ..."></queria-table>
-```
+A table is Mosaic's table input in a document: `{"input": "table", "from": "lp"}`, with Mosaic's options (`columns`, `filterBy`, `height`, `width`, `align`, `as`, and in JavaScript `format`, whose functions replace Queria's text for their columns). Rows are fetched as they scroll into view, and a click on a column header sorts by that column (again for descending). There is no `limit`: to show only the first rows, write `LIMIT` in the query of the data the table reads.
 
-Shows up to 100 rows (`limit` changes it). In React, `<Table sql={sql} />`; in JavaScript, `renderTable(el, rows)`. In React and JavaScript, `columns` sets the columns and their order, and `nullText` sets the text shown for NULL (empty by default). Numbers are shown with every decimal digit, and very small or large ones keep their exponent (`1e-7`). Integers are grouped from 10,000, except in columns named as codes, IDs or dates (`lg_code`, `year`, `yyyymm`, `市区町村コード`). Columns holding only numbers are aligned right; in JavaScript, `right` names more columns to align right, such as DECIMAL values passed as text. The height is the CSS variable `--queria-table-height` (400px by default); the header stays in view while the rows scroll. Every value stays on one line: text longer than `--queria-table-cell-width` (24em by default) ends with an ellipsis, and http and https addresses are links that open in a new tab and show their full address on hover. Drag the right edge of a column header to change the width of the column; double-click it to return the column to its own width. Clicking a cell outlines it and shows its column name and full value in a popover beside it, with a button that copies the value; a click outside, Esc or a scroll closes it. The labels are Japanese when the page or an enclosing element has `lang="ja"`, and `--queria-table-selected` is the outline of the selected cell. Every other row is shaded. The colors follow the page's text color and color scheme; `--queria-table-border`, `--queria-table-muted` (NULL and the row count), `--queria-table-header-background`, `--queria-table-stripe` (the shaded rows) and `--queria-table-link` change them, and `--queria-table-font` changes the font.
+Numbers are shown with every decimal digit, and very small or large ones keep their exponent (`1e-7`). Integers are grouped from 10,000, except in columns named as codes, IDs or dates (`lg_code`, `year`, `yyyymm`, `市区町村コード`). Dates are written in ISO 8601, and http and https addresses are links that open in a new tab. Every value stays on one line; text longer than `--queria-table-cell-width` (24em by default) ends with an ellipsis and shows in full on hover. Every other row is shaded. The colors follow the page's text color; `--queria-table-border`, `--queria-table-muted`, `--queria-table-header-background`, `--queria-table-stripe` and `--queria-table-link` change them, `--queria-table-font` changes the font, and `--queria-table-null` (a CSS string such as `"NULL"`, empty by default) is the text shown for NULL.
 
 ## Numbers
 
@@ -132,7 +130,7 @@ Pages with a Content Security Policy, such as apps inside AI chats, must allow t
 - `style-src`: `https://cdn.jsdelivr.net` (maplibre-gl's CSS, for maps)
 - `img-src`: `data:` and `blob:` (for maps)
 
-Where the page cannot run SQL, get the rows elsewhere (for example from Queria's MCP server) and draw them without SQL: `<queria-table rows='[...]'>`, with the datasets the rows came from in `datasets`, reads only the sources of those datasets from `https://api.queria.io` and shows them under the table. Where the page cannot reach any of these hosts, `renderTable(el, rows)` draws the rows, and `renderDoc(el, doc, { recorded })` without a connection draws a document from its recorded answers; show the sources and licenses of the datasets yourself.
+Where the page cannot run SQL, or cannot reach any of these hosts, `renderDoc(el, doc, { recorded })` without a connection draws a document, its tables included, from its recorded answers; show the sources and licenses of the datasets yourself.
 
 ## License
 

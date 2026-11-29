@@ -4,7 +4,7 @@ import { astToDOM, parseSpec } from "@uwdata/mosaic-spec";
 import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/look.js";
 import { queriaMap, type MapContext, type MapOptions, type SearchFn } from "../mosaic-map/map.js";
-import { queriaTable, type TableInputOptions } from "./table.js";
+import { queriaTable, type TableOptions } from "./table.js";
 import { queriaKpi, type KpiOptions } from "./kpi.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
@@ -58,7 +58,7 @@ export const drawSpecs = async (
     coordinator,
     extensions: {
       queriaMap: (o: MapOptions) => queriaMap(coordinator, ctx, o),
-      table: (o: TableInputOptions) => queriaTable(coordinator, o),
+      table: (o: TableOptions) => queriaTable(coordinator, o, options.locale),
       kpi: (o: KpiOptions) => queriaKpi(coordinator, o, options.locale, active),
     },
   });

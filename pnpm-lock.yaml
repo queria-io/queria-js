@@ -14,7 +14,13 @@ importers:
       '@queria-io/fdl-js':
         specifier: ^0.21.0
         version: 0.21.0
+      '@uwdata/flechette':
+        specifier: 2.8.1
+        version: 2.8.1
       '@uwdata/mosaic-core':
+        specifier: 0.35.1
+        version: 0.35.1
+      '@uwdata/mosaic-inputs':
         specifier: 0.35.1
         version: 0.35.1
       '@uwdata/mosaic-plot':
