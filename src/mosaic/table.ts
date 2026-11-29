@@ -1,6 +1,6 @@
 // Mosaic's table input with Queria's cell text and stylesheet. Rows are fetched as they scroll into view (LIMIT and
 // OFFSET) and a click on a header sorts by its column (ORDER BY): both are Mosaic's.
-import type { MosaicClient } from "@uwdata/mosaic-core";
+import { Coordinator, type Connector, type MosaicClient } from "@uwdata/mosaic-core";
 import { Table } from "@uwdata/mosaic-inputs";
 import { Query } from "@uwdata/mosaic-sql";
 import { bool, dateDay, float64, tableFromArrays, tableToIPC, timestamp, utf8, type DataType } from "@uwdata/flechette";
@@ -193,4 +193,25 @@ export const tableAnswers = (
     types,
   );
   return Object.fromEntries([...columns.map(describe), [String(select), data]]);
+};
+
+/**
+ * Draw a table input of `from` on its own, with a coordinator of its own over `connector`, such as a SQL result
+ * outside a document. `coordinator.query` runs more SQL on the same connector (a row count).
+ */
+export const drawTable = (
+  el: HTMLElement,
+  connector: Connector,
+  options: TableOptions & { locale?: string },
+): { coordinator: Coordinator; finalize: () => void } => {
+  const coordinator = new Coordinator(connector, { logger: null });
+  const { locale, ...rest } = options;
+  el.replaceChildren(queriaTable(coordinator, rest, locale));
+  return {
+    coordinator,
+    finalize: () => {
+      coordinator.clear();
+      el.replaceChildren();
+    },
+  };
 };
