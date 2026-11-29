@@ -5,15 +5,16 @@ import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/look.js";
 import { queriaMap, type MapContext, type MapOptions, type SearchFn } from "../mosaic-map/map.js";
 import { queriaTable, type TableOptions } from "./table.js";
-import { queriaKpi, type KpiOptions } from "./kpi.js";
+import { queriaKpi, queriaValue, type KpiOptions } from "./kpi.js";
+import type { ValueOptions } from "./value.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
 
 type Spec = Record<string, unknown>;
 
-/** Mosaic's inputs, and the map and the KPI Queria adds as ones. */
-const INPUTS = new Set(["menu", "search", "slider", "table", "queriaMap", "kpi"]);
+/** Mosaic's inputs, and the map, the KPI and the number in a sentence Queria adds as ones. */
+const INPUTS = new Set(["menu", "search", "slider", "table", "queriaMap", "kpi", "value"]);
 
 export type DrawOptions = {
   connector: Connector;
@@ -60,6 +61,7 @@ export const drawSpecs = async (
       queriaMap: (o: MapOptions) => queriaMap(coordinator, ctx, o),
       table: (o: TableOptions) => queriaTable(coordinator, o, options.locale),
       kpi: (o: KpiOptions) => queriaKpi(coordinator, o, options.locale, active),
+      value: (o: ValueOptions) => queriaValue(coordinator, o, options.locale, active),
     },
   });
   const look = { tone: options.tone, font: options.font, locale: options.locale };

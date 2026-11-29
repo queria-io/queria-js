@@ -5,6 +5,7 @@ import { MosaicClient, type Param, type Selection } from "@uwdata/mosaic-core";
 import { first, Query, type ExprNode, type FilterExpr } from "@uwdata/mosaic-sql";
 import { channel, writeParams } from "../mosaic-map/map.js";
 import { esc } from "../render/escape.js";
+import type { ValueOptions } from "./value.js";
 
 /** A column, or one aggregate such as {"sum": "population"} or {"sql": "sum(a) / sum(b)"} */
 type Channel = string | Record<string, string | null>;
@@ -82,14 +83,17 @@ export const kpiQuery = (options: KpiOptions, filter: FilterExpr | null, params:
     .limit(1);
 };
 
-class KpiClient extends MosaicClient {
-  readonly element = Object.assign(document.createElement("div"), { className: "queria-kpi-value" });
+type Row = Record<string, unknown> | undefined;
+
+/** A number (and the one compared with) of the rows the selection lets through, drawn by `draw` into `element` */
+class NumberClient extends MosaicClient {
   private watched = new Set<Param<unknown>>();
 
   constructor(
+    readonly element: HTMLElement,
     readonly options: KpiOptions,
-    readonly lang: string,
     readonly params: Params,
+    readonly draw: (row: Row) => string,
   ) {
     super(options.filterBy);
   }
@@ -99,25 +103,38 @@ class KpiClient extends MosaicClient {
   }
 
   queryResult(data: unknown): this {
-    const row = (data as { toArray(): Record<string, unknown>[] }).toArray()[0];
-    this.element.innerHTML = kpiHtml(num(row?.value), num(row?.compare), this.options, this.lang);
+    this.element.innerHTML = this.draw((data as { toArray(): Record<string, unknown>[] }).toArray()[0]);
     return this;
   }
 
   queryError(error: unknown): this {
     // A number of an earlier selection is not left on view.
     console.error(error);
-    this.element.innerHTML = kpiHtml(undefined, undefined, this.options, this.lang);
+    this.element.innerHTML = this.draw(undefined);
     return this;
   }
 }
+
+type Coordinator = { connect(c: MosaicClient): unknown };
 
 /**
  * The element of a KPI input. Numbers are written in `locale`, or Japanese by default. `params` are the document's
  * Params and Selections by name, written in where {"sql": ...} names them.
  */
-export const queriaKpi = (coordinator: { connect(c: MosaicClient): unknown }, options: KpiOptions, locale = "ja", params: Params = new Map()): HTMLElement => {
-  const client = new KpiClient(options, locale, params);
-  coordinator.connect(client);
-  return client.element;
+export const queriaKpi = (coordinator: Coordinator, options: KpiOptions, locale = "ja", params: Params = new Map()): HTMLElement => {
+  const element = Object.assign(document.createElement("div"), { className: "queria-kpi-value" });
+  coordinator.connect(new NumberClient(element, options, params, (row) => kpiHtml(num(row?.value), num(row?.compare), options, locale)));
+  return element;
+};
+
+/** The HTML of a number in a sentence, such as "139.4万人". A dash without a number. */
+export const valueHtml = (value: number | undefined, options: Pick<ValueOptions, "unit" | "compact">, lang: string): string =>
+  value === undefined ? "–" : esc(kpiNumber(value, lang, options.compact ?? true) + (options.unit ?? ""));
+
+/** The element of a value input: a number in a sentence, shown as its placeholder until the number is there. */
+export const queriaValue = (coordinator: Coordinator, options: ValueOptions, locale = "ja", params: Params = new Map()): HTMLElement => {
+  const element = Object.assign(document.createElement("span"), { className: "queria-value", textContent: options.placeholder ?? "" });
+  element.style.fontVariantNumeric = "tabular-nums";
+  coordinator.connect(new NumberClient(element, options as KpiOptions, params, (row) => valueHtml(num(row?.value), options, locale)));
+  return element;
 };

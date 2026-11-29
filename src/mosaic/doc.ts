@@ -6,6 +6,7 @@ import { bytesOf, queriaConnector, recordingConnector, replayConnector, sameVers
 import type { ComputeData, ComputeFn } from "./compute.js";
 import type { SearchFn } from "../mosaic-map/map.js";
 import { fromNames, hashOf, usedData } from "./theme.js";
+import { splitTextValues, textValues, type ValueSpec } from "./value.js";
 
 type Spec = Record<string, unknown>;
 
@@ -47,8 +48,12 @@ export type RenderDocOptions = {
   theme?: Tone;
   /** The language of numbers. By default the page's `lang`. */
   locale?: string;
-  /** Draw a text block. By default the Markdown is shown as plain text. */
-  text?: (markdown: string, el: HTMLElement) => void;
+  /**
+   * Draw a text block. `values` are the elements of its `:value[text]{...}` directives, in the order they are
+   * written (code left out, see `splitTextValues`), to put where they are. By default the Markdown is shown as plain
+   * text with the numbers in it.
+   */
+  text?: (markdown: string, el: HTMLElement, values: readonly HTMLElement[]) => void;
   /** Zoom maps with Ctrl and the wheel only, so the page scrolls past them. */
   cooperativeGestures?: boolean;
   /** The functions data of type "compute" and the maps' search boxes call, by name */
@@ -75,8 +80,17 @@ const div = (style = "", className = ""): HTMLDivElement => Object.assign(docume
 
 const SAFE_SRC = /^(https?:|data:image\/)/i;
 
-/** The block's frame and the element its content goes in. */
-const frame = (block: DocBlock, text: RenderDocOptions["text"]): { box: HTMLDivElement; body: HTMLDivElement } => {
+/** The elements of a text block's numbers, with their specs. A directive that cannot be read shows its problem. */
+const valueSlots = (markdown: string): { el: HTMLSpanElement; spec?: ValueSpec }[] =>
+  textValues(markdown).map((v) => {
+    const el = document.createElement("span");
+    if (v.spec) el.textContent = v.spec.placeholder ?? "";
+    else Object.assign(el, { textContent: "–", title: v.problem });
+    return { el, spec: v.spec };
+  });
+
+/** The block's frame, the element its content goes in, and the numbers in its text. */
+const frame = (block: DocBlock, text: RenderDocOptions["text"]) => {
   const box = div("min-width:0", "queria-block");
   box.dataset.block = block.id;
   if (block.title) {
@@ -86,16 +100,18 @@ const frame = (block: DocBlock, text: RenderDocOptions["text"]): { box: HTMLDivE
   }
   const body = div("min-width:0");
   box.append(body);
+  const values = block.type === "text" ? valueSlots(block.markdown) : [];
   if (block.type === "text") {
-    if (text) text(block.markdown, body);
-    else Object.assign(body.style, { whiteSpace: "pre-line" }), (body.textContent = block.markdown);
+    const els = values.map((v) => v.el);
+    if (text) text(block.markdown, body, els);
+    else Object.assign(body.style, { whiteSpace: "pre-line" }), body.append(...splitTextValues(block.markdown, (i) => els[i]));
   } else if (block.type === "image" && SAFE_SRC.test(block.src)) {
     const img = Object.assign(document.createElement("img"), { src: block.src, alt: block.alt, style: "max-width:100%" });
     if (block.width) img.width = block.width;
     if (block.height) img.height = block.height;
     body.append(img);
   }
-  return { box, body };
+  return { box, body, values };
 };
 
 /** A spec sized to its slot: a plot or a map without a size takes the slot's width and, on the grid, its height. */
@@ -179,19 +195,23 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const root = el.firstElementChild;
   const specs = frames.filter((f): f is typeof f & { block: { type: "spec"; spec: Spec } } => f.block.type === "spec");
   // Measured before the first await: the tabs other than the first are hidden after it, and have no width.
-  const targets = specs.map(({ block, body }) => {
-    const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
-    return { el: body, spec: sized(block.spec, body.clientWidth, height) };
-  });
+  const targets = [
+    ...specs.map(({ block, body }) => {
+      const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
+      return { el: body as HTMLElement, spec: sized(block.spec, body.clientWidth, height) };
+    }),
+    // The numbers in the text are value inputs of the same coordinator, so they change with the views.
+    ...frames.flatMap((f) => f.values.flatMap(({ el, spec }) => (spec ? [{ el: el as HTMLElement, spec: spec as Spec }] : []))),
+  ];
   const data = doc.data ?? {};
   // The params are part of the name: two documents with the same data but other values compute tables of their own.
-  const schema = `q_${hashOf(JSON.stringify([usedData(data, specs.map((f) => f.block.spec)), doc.params ?? {}]))}`;
+  const schema = `q_${hashOf(JSON.stringify([usedData(data, targets.map((t) => t.spec)), doc.params ?? {}]))}`;
   const live = options.connector ?? (options.connection ? queriaConnector(options.connection, { schema }) : undefined);
   const versions = async () => versionsOf((await options.connection?.sources()) ?? []);
   const fresh = options.recorded && options.connection ? sameVersions(options.recorded.versions, await versions()) : true;
   const replay = options.recorded && fresh ? replayConnector(options.recorded.answers, { fallback: live }) : undefined;
   // A document whose marks are given their rows sends no SQL, and needs no connection.
-  const reads = specs.some((f) => fromNames(f.block.spec).size > 0);
+  const reads = targets.some((t) => fromNames(t.spec).size > 0);
   if (!replay && !live && reads) throw new Error("renderDoc needs a connection, a connector or recorded answers");
   const base = replay ?? live ?? noConnector;
   const recorder = options.record ? recordingConnector(base) : undefined;

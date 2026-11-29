@@ -113,6 +113,14 @@ A `kpi` input in a document shows one number large, with its change from another
 
 `value` and `compare` are aggregates over the rows the selection lets through, as `fill` on a map (`{"sum": "col"}`, `{"count": null}`, `{"sql": "sum(a) / sum(b)"}`), or a column of data with one row. The change is written as "前年比 +0.9% (+1.3万人)". Numbers from 10,000 are written with 万 and 億 on Japanese pages and K, M, B elsewhere; `"compact": false` writes them in full. With `"unit": "%"`, the change is in points. `compareLabel` replaces "前年比".
 
+A `value` input is one number in a sentence, with the same `from`, `filterBy`, `value`, `unit` and `compact`. In a text block, write it as a directive, and it changes with the views as the plots do:
+
+```md
+人口は :value[約140万]{from=pop sql="sum(population)" unit=人 filterBy=$filter} です。
+```
+
+`value=col` reads a column and `sql="..."` an aggregate (`$name` is a Param). The text in brackets is shown until the number is there. A directive in code is text. `textValues(markdown)` reads the directives of a text block, or says why one cannot be read; a `text` function of your own gets their elements, in the order `splitTextValues` finds them, to put in the text it draws.
+
 ## Maps of your own
 
 To draw rows on a MapLibre map of your own, call `addMapLayers(map, [{ layer, rows }, ...], { below })` once its style has loaded. A `layer` puts rows on the map by area code (`area` is `prefecture`, `city` or `small_area`, `code` is the column), by position (`lng` and `lat` columns) or by GeoJSON geometries (`geometry` is a column of GeoJSON text or objects, such as `ST_AsGeoJSON(geom)`). Geometries with lines are drawn as lines with a white casing; a polygon collected with a line in a `GeometryCollection` is drawn as its arrowhead. `color` colors by a column: numbers with a sign (some below zero, some above), unless a `palette` is set, from red through white at zero to blue, both sides to the same bound with the outer 2% taking the end colors; other numbers (also numbers written as text) from light to dark blue, on a log scale with the middle value in the legend when a few values are far larger than the rest, and lines from thin to thick; other values one color each in the order they first appear, with the values after the seventh gathered in gray as "Other". `scale` (`category`, `linear`, `log` or `diverging`) sets the coloring instead, `ends` puts words for the two ends under the legend (such as `["減少", "増加"]`), and `palette` (`blues`, `reds`, `greens`, `oranges`, `purples` or `grays`) the ramp. The legend (`"legend": false` hides it) is titled by `name` or else the column. `label` names a row on hover or tap, under `name`, and `popup` lists more columns to show there. Numbers on the legend and on hover follow `locale`, by default the page's `lang`. A layer added with the id `ROWS_LAYER` can be listened to for clicks on the rows (a feature has the area `code`, or the `row` index for points and geometries).
