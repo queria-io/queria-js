@@ -1,7 +1,10 @@
 import type { CircleLayerSpecification, ExpressionSpecification, FilterSpecification, LayerSpecification, Map as MapLibreMap, MapLayerMouseEvent, PointLike, StyleSpecification } from "maplibre-gl";
-import { type Rows, toneOf } from "./chart.js";
+import { toneOf } from "./tone.js";
+import { fetchFrom } from "./fetch.js";
+
+/** Rows as objects */
+export type Rows = readonly Record<string, unknown>[];
 import { DIVERGING, LAYER_COLORS, LINE_RAMP, OTHER, type Palette, PALETTES, RAMP, SERIES } from "./palette.js";
-import { fetchFrom } from "../fetch.js";
 
 export type AreaLevel = "prefecture" | "city" | "small_area";
 
@@ -64,7 +67,7 @@ const hex = (rgb: readonly number[]): string => `#${rgb.map((c) => Math.round(c)
 const rgb = (color: string): number[] => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
 
 /** The color at t (0 to 1) along the stops. */
-const mix = (stops: readonly string[], t: number): string => {
+export const mix = (stops: readonly string[], t: number): string => {
   const n = stops.length - 1;
   const i = Math.min(n - 1, Math.max(0, Math.floor(t * n)));
   const [a, b] = [rgb(stops[i]), rgb(stops[i + 1])];
@@ -225,7 +228,7 @@ export const colorScale = (
 
 const div = (style: string, text = ""): HTMLDivElement => Object.assign(document.createElement("div"), { textContent: text, style: style });
 
-const formatNumber = (n: number, locale: string | undefined, digits?: number): string =>
+export const formatNumber = (n: number, locale: string | undefined, digits?: number): string =>
   n.toLocaleString(locale, digits === undefined ? undefined : { maximumSignificantDigits: digits });
 
 /** How a layer looks in the legend: its rows drawn as areas, lines or points. */
@@ -244,6 +247,9 @@ export type LegendEntry = {
 const swatch = (kind: LayerKind, color: string): HTMLDivElement =>
   div(`flex:none;width:10px;height:${kind === "line" ? 3 : 10}px;border-radius:${kind === "point" ? "50%" : "2px"};background:${color}`);
 
+/** The entries a legend shows: a layer without a color column only when several layers are drawn */
+export const legendShown = (list: readonly LegendEntry[]): LegendEntry[] => list.filter((e) => !e.hidden && (e.legend !== null || (list.length > 1 && e.name)));
+
 export type LegendOptions = {
   /** The language of the numbers. By default the browser's. */
   locale?: string;
@@ -261,8 +267,7 @@ export const legendElement = (
   theme: "light" | "dark",
   { locale, corner = "top-left" }: LegendOptions = {},
 ): HTMLElement | null => {
-  const list = Array.isArray(entries) ? entries : [entries];
-  const shown = list.filter((e) => !e.hidden && (e.legend !== null || (list.length > 1 && e.name)));
+  const shown = legendShown(Array.isArray(entries) ? entries : [entries]);
   if (shown.length === 0) return null;
   const box = div(
     `position:absolute;${corner === "top-left" ? "top" : "bottom"}:8px;left:8px;z-index:2;max-width:45%;padding:6px 8px;border-radius:4px;font:12px/1.4 sans-serif;display:flex;flex-direction:column;gap:4px;${theme === "dark" ? "background:rgba(23,23,23,.85);color:#e5e5e5" : "background:rgba(255,255,255,.9);color:#262626"}`,

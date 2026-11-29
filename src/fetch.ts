@@ -1,12 +1,6 @@
-/** The hint for a request the page could not make. Blocked requests and unreachable hosts look the same to a page. */
-export const blockedHint = (origin: string): string =>
-  `Could not reach ${origin}. If the page has a Content Security Policy, allow ${origin} in connect-src`;
+import { blockedHint } from "./mosaic-map/fetch.js";
 
-/** fetch, with an error that names the origin when the request cannot be made. */
-export const fetchFrom = (url: string, init?: RequestInit): Promise<Response> =>
-  fetch(url, init).catch((e: unknown) => {
-    throw new Error(blockedHint(new URL(url).origin), { cause: e });
-  });
+export { blockedHint, fetchFrom } from "./mosaic-map/fetch.js";
 
 /** The hint for a DuckDB error about a file it could not load, such as an extension or a data file. */
 export const loadFailureHint = (message: string): string | null => {

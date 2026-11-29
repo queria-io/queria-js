@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { argParams, argValues, declaredValue, tableStatements } from "./compute.js";
-import { circle } from "./map.js";
+import { circle } from "../mosaic-map/map.js";
 import { readersOf } from "./theme.js";
 
 describe("compute", () => {

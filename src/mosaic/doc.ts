@@ -4,6 +4,7 @@ import type { Connection } from "../client.js";
 import { fontOf, toneOf, type Tone } from "../render/chart.js";
 import { queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
 import type { ComputeData, ComputeFn } from "./compute.js";
+import type { SearchFn } from "../mosaic-map/map.js";
 import { hashOf, usedData } from "./theme.js";
 
 type Spec = Record<string, unknown>;
@@ -50,8 +51,8 @@ export type RenderDocOptions = {
   text?: (markdown: string, el: HTMLElement) => void;
   /** Zoom maps with Ctrl and the wheel only, so the page scrolls past them. */
   cooperativeGestures?: boolean;
-  /** The functions data of type "compute" call, by name */
-  functions?: Readonly<Record<string, ComputeFn>>;
+  /** The functions data of type "compute" and the maps' search boxes call, by name */
+  functions?: Readonly<Record<string, ComputeFn | SearchFn>>;
 };
 
 export type RenderedDoc = {

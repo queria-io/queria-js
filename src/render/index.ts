@@ -23,5 +23,5 @@ export {
   type MapLayerRows,
   type MapLayer,
   type MapRenderOptions,
-} from "./data-map.js";
-export { PALETTES, type Palette } from "./palette.js";
+} from "../mosaic-map/layers.js";
+export { PALETTES, type Palette } from "../mosaic-map/palette.js";

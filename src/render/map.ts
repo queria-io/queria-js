@@ -1,5 +1,5 @@
 import type { Map, MapOptions, StyleSpecification } from "maplibre-gl";
-import { loadMaplibre } from "./data-map.js";
+import { loadMaplibre } from "../mosaic-map/layers.js";
 
 export type MapHandle = { map: Promise<Map>; destroy: () => void };
 

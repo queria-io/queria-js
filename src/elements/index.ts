@@ -4,7 +4,7 @@ import type { Annotation } from "../render/annotate.js";
 import { renderChart } from "../render/chart.js";
 import { imageOptionsOf, saveChartPng } from "../render/export.js";
 import type { Dataset } from "../client.js";
-import { renderMap } from "../render/data-map.js";
+import { renderMap } from "../mosaic-map/layers.js";
 import { esc } from "../render/escape.js";
 import { renderKpi } from "../render/kpi.js";
 import { poweredByHtml } from "../render/poweredBy.js";
