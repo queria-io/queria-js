@@ -14,6 +14,10 @@ describe("areaCode", () => {
 });
 
 describe("colorScale", () => {
+  it("colors one value with the layer's color and no legend", () => {
+    expect(colorScale([{ v: 280 }, { v: 280 }], "v", undefined, { fixed: "#123456" })).toEqual({ colors: ["#123456", "#123456"], positions: null, legend: null });
+  });
+
   it("runs numbers with a sign red to white to blue, with zero in the middle", () => {
     const { colors, positions, legend } = colorScale([{ v: -10 }, { v: 0 }, { v: 10 }], "v", undefined, { ends: ["減少", "増加"] });
     expect(colors).toEqual([DIVERGING[0], DIVERGING[3], DIVERGING[6]]);
@@ -92,10 +96,11 @@ describe("areaRows", () => {
 
 describe("areaRows with an index", () => {
   it("leaves out codes the boundary tiles do not have", () => {
-    const index = { "13101": [139, 35, 140, 36] as [number, number, number, number] };
-    const rows = [{ c: "13101", p: 1 }, { c: "00000", p: 999 }, { c: "13102", p: 2 }];
-    expect([...areaRows(rows, { area: "city", code: "c", color: "p" }, index).keys()]).toEqual(["13101"]);
-    expect(legendOf({ area: "city", code: "c", color: "p" }, rows, index)).toEqual({ column: "p", min: 1, max: 1, colors: RAMP });
+    const box: [number, number, number, number] = [139, 35, 140, 36];
+    const index = { "13101": box, "13103": box };
+    const rows = [{ c: "13101", p: 1 }, { c: "00000", p: 999 }, { c: "13102", p: 2 }, { c: "13103", p: 3 }];
+    expect([...areaRows(rows, { area: "city", code: "c", color: "p" }, index).keys()]).toEqual(["13101", "13103"]);
+    expect(legendOf({ area: "city", code: "c", color: "p" }, rows, index)).toEqual({ column: "p", min: 1, max: 3, colors: RAMP });
   });
   it("checks the length of small area codes", () => {
     const index = { "13101": [139, 35, 140, 36] as [number, number, number, number] };
