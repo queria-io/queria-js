@@ -30,7 +30,10 @@ export const specSvg = async (spec: Record<string, unknown>, { width = 552, heig
   if (options.locale) el.lang = options.locale;
   document.body.append(el);
   const sized = Array.isArray(spec.plot) ? { width, height, ...spec } : spec;
-  const doc = await renderSpec(el, sized, { ...options, theme });
+  const doc = await renderSpec(el, sized, { ...options, theme }).catch((e: unknown) => {
+    el.remove();
+    throw e;
+  });
   try {
     await doc.settled();
     // The plot's own SVG is the largest; legends are SVGs of their own.

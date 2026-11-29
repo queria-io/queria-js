@@ -64,6 +64,15 @@ export type MapContext = {
   cooperativeGestures?: boolean;
   /** Maps made so far, removed when the document is finalized */
   maps?: MapLibreMap[];
+  /** Work still running: maps loading before their layers connect, and layers drawing. settled() waits for it. */
+  pending?: Set<Promise<unknown>>;
+};
+
+/** Keep a promise in the context's pending work until it ends */
+const track = <T,>(ctx: MapContext, p: Promise<T>): Promise<T> => {
+  const kept = p.finally(() => ctx.pending?.delete(kept));
+  ctx.pending?.add(kept);
+  return p;
 };
 
 const AGGREGATES: Record<string, (c: string) => ExprNode> = { avg, sum, min, max, median, mode, first, last, stddev, variance };
@@ -184,8 +193,13 @@ class LayerClient extends MosaicClient {
   byTile = new Map<string, unknown>();
   /** The colors' domain, from the first result, so that a value keeps its color while the rows are filtered. */
   domain: unknown[] | undefined;
+  /** The rows drawn, for the selection of a clicked point */
+  rows: Record<string, unknown>[] = [];
   private total = 0;
   private deck: DeckPoints | null = null;
+  /** Results are drawn one after another, and a result that a newer one replaces is not drawn. */
+  private drawing: Promise<void> = Promise.resolve();
+  private latest = 0;
   private watched = new Set<Param<unknown>>();
 
   constructor(
@@ -289,8 +303,12 @@ class LayerClient extends MosaicClient {
   }
 
   queryResult(data: unknown): this {
-    const rows = (data as { toArray(): object[] }).toArray().map((r) => ({ ...r })) as Record<string, unknown>[];
-    void this.draw(rows).catch((e: unknown) => this.queryError(e));
+    const rows = (data as { toArray(): Record<string, unknown>[] }).toArray();
+    const n = ++this.latest;
+    this.drawing = track(
+      this.view.ctx,
+      this.drawing.then(() => (n === this.latest ? this.draw(rows) : undefined)).catch((e: unknown) => void this.queryError(e)),
+    );
     return this;
   }
 
@@ -317,6 +335,7 @@ class LayerClient extends MosaicClient {
       layer = this.layer();
     }
     if (m.mark === "area") this.byTile = new Map(rows.map((r) => [areaCode(m.area as AreaLevel, r[m.code as string]) ?? "", r[m.code as string]]));
+    this.rows = rows;
     this.added?.remove();
     this.deck?.clear();
     const points = !grid && m.mark === "dot" && rows.length > DECK_POINTS;
@@ -391,7 +410,9 @@ const toggle = async (client: LayerClient, selection: Selection): Promise<void> 
       selection.update(clausePoint(m.code as string, selected === null ? undefined : client.byTile.get(selected), { source: client }));
       return;
     }
-    const at = client.pick(e.point) ?? (f?.geometry.type === "Point" ? (f.geometry.coordinates as [number, number]) : null);
+    // The rendered feature's coordinates are rounded to the tile: the row's own values are what the SQL compares.
+    const row = typeof f?.properties.row === "number" ? client.rows[f.properties.row] : undefined;
+    const at = client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null);
     const key = at ? at.join(",") : null;
     selected = key === null || key === selected ? null : key;
     selection.update(clausePoints([m.lng as string, m.lat as string], selected === null || at === null ? null : [at], { source: client }));
@@ -457,7 +478,7 @@ export const queriaMap = (coordinator: { connect(c: MosaicClient): unknown }, ct
       view.layers.push(client);
       last = client;
       // Large point layers query the bounds in view, so the clients start once the map is there.
-      void view.ready.then(() => coordinator.connect(client));
+      void track(ctx, view.ready.then(() => coordinator.connect(client)));
       return;
     }
     if (e.select === "click") {

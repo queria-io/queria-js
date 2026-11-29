@@ -51,7 +51,7 @@ export const drawSpecs = async (
 ): Promise<Drawn> => {
   const coordinator = new Coordinator(options.connector, { logger: null, preagg: { schema: options.schema } });
   const active = new Map<string, Param<unknown> | Selection>();
-  const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [] };
+  const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [], pending: new Set() };
   const api = createAPIContext({
     coordinator,
     extensions: {
@@ -109,10 +109,11 @@ export const drawSpecs = async (
     // Results can start more queries (a plot asks for its domain first), so wait until a round starts none.
     for (let round = 0; round < 10; round++) {
       const pending = [...coordinator.clients].map((c) => c.pending);
-      await Promise.all(pending);
+      const work = [...(ctx.pending ?? [])];
+      await Promise.all([...pending, ...work, running]);
       await frame();
       await frame();
-      if ([...coordinator.clients].every((c, i) => c.pending === pending[i])) return;
+      if ([...coordinator.clients].every((c, i) => c.pending === pending[i]) && (ctx.pending?.size ?? 0) === 0) return;
     }
   };
   return {

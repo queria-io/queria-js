@@ -32,7 +32,7 @@ class TableClient extends MosaicClient {
   }
 
   queryResult(data: unknown): this {
-    const rows = (data as { toArray(): object[] }).toArray().map((r) => ({ ...r })) as Record<string, unknown>[];
+    const rows = (data as { toArray(): Record<string, unknown>[] }).toArray();
     this.shown?.finalize();
     this.element.replaceChildren();
     this.shown = renderTable(this.element, rows, { columns: this.options.columns, limit: this.options.limit });

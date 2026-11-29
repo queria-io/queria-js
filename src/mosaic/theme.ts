@@ -112,8 +112,13 @@ export const fromNames = (spec: unknown): Set<string> => {
 };
 
 /** Whether the SQL of a data definition reads the table `name` */
-export const readsName = (d: Spec, name: string): boolean =>
-  typeof d.query === "string" && new RegExp(`(^|[^A-Za-z0-9_."])${name}($|[^A-Za-z0-9_"])`).test(d.query);
+export const readsName = (d: Spec, name: string): boolean => {
+  if (typeof d.query !== "string") return false;
+  // DuckDB matches names without regard to case, quoted or not.
+  const bare = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const quoted = `"${bare.replaceAll('"', '""')}"`;
+  return new RegExp(`(^|[^A-Za-z0-9_."])(${quoted}|${bare}(?=$|[^A-Za-z0-9_"]))`, "i").test(d.query);
+};
 
 /** The data whose SQL reads `name`, directly or through other data, in the order they are defined */
 export const readersOf = (data: Readonly<Record<string, Spec>>, name: string): string[] => {

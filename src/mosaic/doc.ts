@@ -165,9 +165,16 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const font = fontOf(style.fontFamily) ?? "system-ui, sans-serif";
   const locale = options.locale ?? (el.closest("[lang]")?.getAttribute("lang") || undefined);
   const frames = layout(el, doc, options.text);
+  const root = el.firstElementChild;
   const specs = frames.filter((f): f is typeof f & { block: { type: "spec"; spec: Spec } } => f.block.type === "spec");
+  // Measured before the first await: the tabs other than the first are hidden after it, and have no width.
+  const targets = specs.map(({ block, body }) => {
+    const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
+    return { el: body, spec: sized(block.spec, body.clientWidth, height) };
+  });
   const data = doc.data ?? {};
-  const schema = `q_${hashOf(JSON.stringify(usedData(data, specs.map((f) => f.block.spec))))}`;
+  // The params are part of the name: two documents with the same data but other values compute tables of their own.
+  const schema = `q_${hashOf(JSON.stringify([usedData(data, specs.map((f) => f.block.spec)), doc.params ?? {}]))}`;
   const live = options.connector ?? (options.connection ? queriaConnector(options.connection, { schema }) : undefined);
   const versions = async () => versionsOf((await options.connection?.sources()) ?? []);
   const fresh = options.recorded && options.connection ? sameVersions(options.recorded.versions, await versions()) : true;
@@ -177,10 +184,6 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const recorder = options.record ? recordingConnector(base) : undefined;
   const connector = recorder ?? base;
   const { drawSpecs } = await import("./render.js");
-  const targets = specs.map(({ block, body }) => {
-    const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
-    return { el: body, spec: sized(block.spec, body.clientWidth, height) };
-  });
   const drawn = await drawSpecs(targets, data, doc.params ?? {}, {
     connector,
     schema,
@@ -201,7 +204,8 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
     recorded: async () => ({ versions: await versions(), answers: { ...recorder?.answers } }),
     finalize: () => {
       drawn.finalize();
-      el.replaceChildren();
+      // Another document may have been drawn into the element since: leave it there.
+      if (root !== null && root.parentNode === el) el.replaceChildren();
     },
   };
 };

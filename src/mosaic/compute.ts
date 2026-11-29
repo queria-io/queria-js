@@ -28,7 +28,11 @@ const sqlValue = (v: unknown): string =>
         ? String(v)
         : typeof v === "boolean"
           ? String(v).toUpperCase()
-          : lit(String(v));
+          : v instanceof Date
+            ? Number.isNaN(v.getTime()) ? "NULL" : lit(v.toISOString())
+            : typeof v === "object"
+              ? lit(JSON.stringify(v))
+              : lit(String(v));
 
 /** Rows per INSERT */
 const CHUNK = 5000;
