@@ -504,10 +504,17 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
     });
   }
   let selected: string | null = null;
-  map.on("click", (e) => {
-    // A "geo" mark draws lines and arrowheads in layers of their own: a click on them selects the row too.
+  // A "geo" mark draws lines and arrowheads in layers of their own: a click on them selects the row too.
+  const featureAt = (point: { x: number; y: number }) => {
     const layers = [client.id, `${client.id}-line`, `${client.id}-head`, `${client.id}-point`].filter((id) => map.getLayer(id));
-    const f = layers.length ? map.queryRenderedFeatures(e.point, { layers })[0] : undefined;
+    return layers.length ? map.queryRenderedFeatures([point.x, point.y], { layers })[0] : undefined;
+  };
+  // What can be clicked shows the pointer
+  map.on("mousemove", (e) => {
+    map.getCanvas().style.cursor = featureAt(e.point) || client.pick(e.point) ? "pointer" : "";
+  });
+  map.on("click", (e) => {
+    const f = featureAt(e.point);
     if (m.mark === "area") {
       const tile = f ? String(f.properties.code) : null;
       selected = tile === null || tile === selected ? null : tile;
