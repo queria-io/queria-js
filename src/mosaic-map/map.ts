@@ -51,7 +51,7 @@ export type MapMark = {
 
 /**
  * An interactor. `toggle` acts on the mark before it: it selects the area or point clicked, and clears it on a second
- * click; with `columns`, it selects the clicked row's values of those columns, which a "geo" mark needs. `click` puts the point clicked into the Params `lng` and `lat`, and shows it as a marker that can be dragged;
+ * click; with `columns`, it selects the clicked row's values of those columns, which a "geo" mark needs (an "area" mark always selects by its `code`). `click` puts the point clicked into the Params `lng` and `lat`, and shows it as a marker that can be dragged;
  * with `radius` (meters, a number or a Param), a circle around it. With `as` and `columns` (the longitude and latitude
  * columns), the rows inside the circle are selected. With `search` (the name of a function of `functions`), a search
  * box finds places: the function gets {q} and returns rows of `label`, `lng` and `lat`. `extent` selects the rows in
@@ -161,7 +161,16 @@ const views = new WeakMap<HTMLElement, MapView>();
 export const mapOf = async (el: HTMLElement): Promise<{ map: MapLibreMap; entries: AddedMapLayer[]; tone: Tone; locale?: string } | null> => {
   const view = views.get(el);
   if (!view) return null;
-  return { map: await view.ready, entries: view.entries(), tone: view.ctx.tone, locale: view.ctx.locale };
+  const map = await view.ready;
+  // Read when asked: the layers draw after the style loads, so the legend grows after this resolves.
+  return {
+    map,
+    get entries() {
+      return view.entries();
+    },
+    tone: view.ctx.tone,
+    locale: view.ctx.locale,
+  };
 };
 
 /** The shared map: one MapLibre map, the legend of every layer, and the first fit to the rows. */
@@ -546,8 +555,10 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
   });
   map.on("click", (e) => {
     const f = featureAt(e.point);
+    // Picked once: picking deck.gl's points reads back from the GPU.
+    const picked = client.pick(e.point);
     // A click that hits nothing of this mark, while it has nothing selected, leaves the selection to the other toggles.
-    if (!f && selected === null && !client.pick(e.point)) return;
+    if (!f && selected === null && !picked) return;
     if (m.mark === "area") {
       const tile = f ? String(f.properties.code) : null;
       selected = tile === null || tile === selected ? null : tile;
@@ -558,7 +569,9 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
     // The rendered feature's coordinates are rounded to the tile: the row's own values are what the SQL compares.
     const row = typeof f?.properties.row === "number" ? client.rows[f.properties.row] : undefined;
     const fields = columns ?? [m.lng as string, m.lat as string];
-    const values = columns ? (row ? columns.map((c) => row[c]) : client.pickValues(e.point, columns)) : (client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null));
+    const found = columns ? (row ? columns.map((c) => row[c]) : picked ? client.pickValues(e.point, columns) : null) : (picked ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null));
+    // A row without one of the columns selects nothing: an undefined value would select the rows where it is NULL.
+    const values = found && found.every((v) => v !== undefined) ? found : null;
     const key = values ? JSON.stringify(values, (_, x: unknown) => (typeof x === "bigint" ? x.toString() : x)) : null;
     selected = key === null || key === selected ? null : key;
     selection.update(clausePoints(fields, selected === null || values === null ? null : [values], { source, clients }));

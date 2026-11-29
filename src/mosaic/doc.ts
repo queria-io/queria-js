@@ -157,6 +157,14 @@ const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
   return frames;
 };
 
+/** The connector of a document drawn without a connection: SQL it still sends, such as a search box's, fails with a clear message. */
+const noConnector = {
+  query: async ({ type, sql }: { type: string; sql: string }) => {
+    if (type === "exec") return undefined;
+    throw new Error(`renderDoc needs a connection, a connector or recorded answers to run: ${sql}`);
+  },
+} as Connector;
+
 /**
  * Draw a document into an element. Its data become tables in DuckDB once, and its blocks are drawn by one Mosaic
  * coordinator, so a selection in one block filters the others. With `recorded`, recorded queries are answered without
@@ -185,7 +193,7 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   // A document whose marks are given their rows sends no SQL, and needs no connection.
   const reads = specs.some((f) => fromNames(f.block.spec).size > 0);
   if (!replay && !live && reads) throw new Error("renderDoc needs a connection, a connector or recorded answers");
-  const base = replay ?? live ?? replayConnector({});
+  const base = replay ?? live ?? noConnector;
   const recorder = options.record ? recordingConnector(base) : undefined;
   const connector = recorder ?? base;
   const { drawSpecs } = await import("./render.js");
