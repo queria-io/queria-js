@@ -399,8 +399,9 @@ class LayerClient extends MosaicClient {
       const name = channelName(m.fill);
       if (this.domain === undefined && name !== undefined && table.numRows > 0) this.domain = domainOf(Array.from(table.getChild(name)?.toArray() ?? []));
       this.deck ??= new DeckPoints(map, this.id);
-      this.points = table;
       this.added = await this.deck.draw(table, this.layer() as DotLayer, { index: this.index, locale: this.view.ctx.locale });
+      // Set once deck.gl draws the table: until then, a picked index is of the points drawn before.
+      this.points = table;
       this.view.drawLegend();
       if (!this.inView) this.view.fit(boundsOf(table, m.lng as string, m.lat as string));
       return;
@@ -488,10 +489,14 @@ export const rowsTable = (rows: Record<string, unknown>[]): ArrowTable => ({
   getChild: (name) => ({ toArray: () => rows.map((r) => r[name]), at: (i) => rows[i]?.[name] }),
 });
 
+/** The marks under the pointer that a toggle can select, by map */
+const hovering = new WeakMap<MapLibreMap, Set<string>>();
+
 /** Toggle the area or point clicked in the selection. The selected area is outlined in purple. */
 const toggle = async (client: LayerClient, selection: Selection, columns?: string[]): Promise<void> => {
-  const map = await client.view.ready;
   const m = client.mark;
+  if (m.mark !== "area" && !columns && (!m.lng || !m.lat)) throw new Error(`A "toggle" after a "${m.mark}" mark needs "columns"`);
+  const map = await client.view.ready;
   const outline = `${client.id}-selected`;
   if (m.mark === "area") {
     map.addLayer({
@@ -504,6 +509,8 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
     });
   }
   let selected: string | null = null;
+  // The mark is not filtered by its own click in a crossfilter selection.
+  const clients = new Set([client]);
   // Selection.reset() clears what was clicked, such as when a page closes what it showed for it.
   const source = {
     reset: () => {
@@ -516,9 +523,13 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
     const layers = [client.id, `${client.id}-line`, `${client.id}-head`, `${client.id}-point`].filter((id) => map.getLayer(id));
     return layers.length ? map.queryRenderedFeatures([point.x, point.y], { layers })[0] : undefined;
   };
-  // What can be clicked shows the pointer
+  // What can be clicked shows the pointer. Each toggle of the map reports its own mark, so one does not clear another's.
+  const hovered = hovering.get(map) ?? new Set<string>();
+  hovering.set(map, hovered);
   map.on("mousemove", (e) => {
-    map.getCanvas().style.cursor = featureAt(e.point) || client.pick(e.point) ? "pointer" : "";
+    if (featureAt(e.point) || client.pick(e.point)) hovered.add(client.id);
+    else hovered.delete(client.id);
+    map.getCanvas().style.cursor = hovered.size > 0 ? "pointer" : "";
   });
   map.on("click", (e) => {
     const f = featureAt(e.point);
@@ -526,16 +537,16 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
       const tile = f ? String(f.properties.code) : null;
       selected = tile === null || tile === selected ? null : tile;
       map.setFilter(outline, ["==", ["get", "code"], selected ?? ""]);
-      selection.update(clausePoint(m.code as string, selected === null ? undefined : client.byTile.get(selected), { source }));
+      selection.update(clausePoint(m.code as string, selected === null ? undefined : client.byTile.get(selected), { source, clients }));
       return;
     }
     // The rendered feature's coordinates are rounded to the tile: the row's own values are what the SQL compares.
     const row = typeof f?.properties.row === "number" ? client.rows[f.properties.row] : undefined;
     const fields = columns ?? [m.lng as string, m.lat as string];
     const values = columns ? (row ? columns.map((c) => row[c]) : client.pickValues(e.point, columns)) : (client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null));
-    const key = values ? JSON.stringify(values) : null;
+    const key = values ? JSON.stringify(values, (_, x: unknown) => (typeof x === "bigint" ? x.toString() : x)) : null;
     selected = key === null || key === selected ? null : key;
-    selection.update(clausePoints(fields, selected === null || values === null ? null : [values], { source }));
+    selection.update(clausePoints(fields, selected === null || values === null ? null : [values], { source, clients }));
   });
 };
 
@@ -731,7 +742,7 @@ export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: Ma
       const client = last;
       // Set before the client connects, once the map is there: its first query reads the columns.
       if (e.columns && client.mark.mark !== "area") client.keys = [...new Set([...client.keys, ...e.columns])];
-      if (selection) void toggle(client, selection, e.columns);
+      if (selection) void toggle(client, selection, e.columns).catch((err: unknown) => console.error(err));
     }
   });
   return view.element;

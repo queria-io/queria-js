@@ -1,7 +1,7 @@
 // The map of a Mosaic spec, drawn with MapLibre and deck.gl. It depends on Mosaic, MapLibre and deck.gl only: it knows
 // nothing of Queria's catalog. Register it as a vgplot extension:
 // createAPIContext({ coordinator, extensions: { queriaMap: (o) => queriaMap(coordinator, ctx, o) } })
-export { queriaMap, circle, withinSql, type MapContext, type MapInteractor, type MapMark, type MapOptions, type SearchFn } from "./map.js";
-export { MAP_STYLES } from "./layers.js";
+export { queriaMap, mapOf, circle, withinSql, type MapContext, type MapInteractor, type MapMark, type MapOptions, type SearchFn } from "./map.js";
+export { MAP_STYLES, type AddedMapLayer } from "./layers.js";
 export type { Tone } from "./tone.js";
 export { mapSvg, legendSvg } from "./image.js";
