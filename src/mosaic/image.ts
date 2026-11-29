@@ -5,7 +5,7 @@ import { TONES, type Tone } from "../render/chart.js";
 import { svgPng, withFooter } from "../render/export.js";
 import { renderSpec, type RenderDocOptions } from "./doc.js";
 
-export type SpecImageOptions = Pick<RenderDocOptions, "connection" | "answers" | "connector" | "locale"> & {
+export type SpecImageOptions = Pick<RenderDocOptions, "connection" | "recorded" | "connector" | "locale"> & {
   /** Width and height of the plot in CSS pixels, padding and sources line left out. 552 × 231 by default, which with them makes a 600 × 315 card. */
   width?: number;
   height?: number;
@@ -20,7 +20,7 @@ const PADDING = 24;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 /**
- * Draw a spec with a plot as an SVG image. Its queries are answered from `answers` when they have one, so a recorded
+ * Draw a spec with a plot as an SVG image. Its queries are answered from `recorded` when they have one, so a recorded
  * spec needs no DuckDB. Maps are not drawn. In Node, set up a DOM first (globalThis.document and window, such as
  * jsdom's): Plot draws with it.
  */

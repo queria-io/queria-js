@@ -1,6 +1,6 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Connector } from "@uwdata/mosaic-core";
-import { NoAnswerError, recordingConnector, replayConnector } from "./connector.js";
+import { NoAnswerError, recordingConnector, replayConnector, sameVersions, versionsOf } from "./connector.js";
 
 const ask = (c: Connector, type: string, sql: string) => (c.query as (r: { type: string; sql: string }) => Promise<unknown>)({ type, sql });
 
@@ -25,4 +25,17 @@ it("runs the statements on the fallback before the first query it misses", async
   await ask(replay, "arrow", "SELECT * FROM t");
   await ask(replay, "exec", "CREATE TABLE u AS SELECT 2");
   expect(seen).toEqual(["CREATE TABLE t AS SELECT 1", "SELECT * FROM t", "CREATE TABLE u AS SELECT 2"]);
+});
+
+describe("versions", () => {
+  it("reads each dataset's version and tells whether the record is of the same versions", () => {
+    const now = versionsOf([
+      { qualified_name: "queria/a", catalog_url: "https://x/a/metadata.db", versioned_catalog_url: "https://x/a/metadata.db?v=v2" },
+      { qualified_name: "queria/b", catalog_url: "https://x/b/metadata.db" },
+    ]);
+    expect(now).toEqual({ "queria/a": "v2" });
+    expect(sameVersions({ "queria/a": "v2" }, now)).toBe(true);
+    expect(sameVersions({ "queria/a": "v1" }, now)).toBe(false);
+    expect(sameVersions({ "queria/c": "v1" }, now)).toBe(false);
+  });
 });

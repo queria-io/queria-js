@@ -1,13 +1,13 @@
 import { useEffect, useRef } from "react";
-import type { Answers } from "../mosaic/connector.js";
+import type { Recorded } from "../mosaic/connector.js";
 import { renderDoc, type Doc as DocValue, type RenderDocOptions } from "../mosaic/doc.js";
 import { useQueria } from "./query.js";
 
 /**
- * A document whose blocks share Mosaic's data and params, with the datasets of <QueriaProvider>. With `answers`,
+ * A document whose blocks share Mosaic's data and params, with the datasets of <QueriaProvider>. With `recorded`,
  * recorded queries are answered without DuckDB.
  */
-export const Doc = ({ doc, answers, ...options }: { doc: DocValue; answers?: Answers } & Omit<RenderDocOptions, "connection" | "answers">) => {
+export const Doc = ({ doc, recorded, ...options }: { doc: DocValue; recorded?: Recorded } & Omit<RenderDocOptions, "connection" | "recorded">) => {
   const conn = useQueria();
   const ref = useRef<HTMLDivElement>(null);
   const key = JSON.stringify(doc);
@@ -16,7 +16,7 @@ export const Doc = ({ doc, answers, ...options }: { doc: DocValue; answers?: Ans
     if (!el) return;
     let finalize: (() => void) | null = null;
     let alive = true;
-    renderDoc(el, doc, { ...options, connection: conn, answers }).then(
+    renderDoc(el, doc, { ...options, connection: conn, recorded }).then(
       (d) => (alive ? (finalize = d.finalize) : d.finalize()),
       (e: unknown) => alive && (el.textContent = e instanceof Error ? e.message : String(e)),
     );
@@ -25,6 +25,6 @@ export const Doc = ({ doc, answers, ...options }: { doc: DocValue; answers?: Ans
       finalize?.();
     };
     // The document is compared by its JSON, so an equal object made on each render draws once.
-  }, [conn, key, answers]);
+  }, [conn, key, recorded]);
   return <div ref={ref} />;
 };

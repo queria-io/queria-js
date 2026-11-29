@@ -45,9 +45,9 @@ await renderDoc(el, {
 
 ### Recorded answers
 
-`record: true` keeps every query and its answer (`answers()`), and `answers` answers the same queries later without starting DuckDB, such as the first view of a page. Queries that were not recorded go to the connection. The tables of a document go to a schema named after its data, so the same document asks the same SQL on any page, and two documents on one page keep their tables apart. `q.arrow(sql)` returns a result as Arrow IPC bytes, and `queriaConnector`, `recordingConnector` and `replayConnector` are the Mosaic Connectors behind this.
+`record: true` keeps every query and its answer, with the version of each dataset (`await recorded()`), and `recorded` answers the same queries later without starting DuckDB, such as the first view of a page. Queries that were not recorded go to the connection. With a connection, the record is used only while every dataset is at the version it was recorded from; otherwise DuckDB draws the latest data. The tables of a document go to a schema named after its data, so the same document asks the same SQL on any page, and two documents on one page keep their tables apart. `q.arrow(sql)` returns a result as Arrow IPC bytes, and `queriaConnector`, `recordingConnector` and `replayConnector` are the Mosaic Connectors behind this.
 
-`specSvg(spec, { answers, sources })` draws a spec with a plot as an SVG image on a solid background, with the sources and the Queria logo under it; `specPng` makes it a PNG in browsers. In Node, set up a DOM such as jsdom's first.
+`specSvg(spec, { recorded, sources })` draws a spec with a plot as an SVG image on a solid background, with the sources and the Queria logo under it; `specPng` makes it a PNG in browsers. In Node, set up a DOM such as jsdom's first.
 
 ## HTML without a build step
 

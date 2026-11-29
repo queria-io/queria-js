@@ -198,11 +198,11 @@ export class QueriaPoweredBy extends HTMLElement {
 /**
  * <queria-doc datasets="queria/reinfolib" doc='{"data": {...}, "params": {...}, "blocks": [...]}'>
  * Draws a document: its blocks share Mosaic's data and params, so a selection in one filters the others. `src` loads
- * the document from a URL instead, and `answers` loads recorded answers from a URL, so the first view needs no DuckDB.
+ * the document from a URL instead, and `recorded` loads recorded answers from a URL, so the first view needs no DuckDB.
  * The sources of the datasets are shown under it.
  */
 export class QueriaDoc extends HTMLElement {
-  static observedAttributes = ["datasets", "doc", "src", "answers", "api-url", "theme"];
+  static observedAttributes = ["datasets", "doc", "src", "recorded", "api-url", "theme"];
   #run = 0;
   #finalize: (() => void) | null = null;
 
@@ -232,16 +232,16 @@ export class QueriaDoc extends HTMLElement {
         if (!res.ok) throw new Error(`${url}: ${res.status}`);
         return res.json();
       };
-      const [doc, answers] = await Promise.all([
+      const [doc, recorded] = await Promise.all([
         attr("src") ? fetchJson(attr("src") ?? "") : JSON.parse(attr("doc") ?? "null"),
-        attr("answers") ? fetchJson(attr("answers") ?? "") : undefined,
+        attr("recorded") ? fetchJson(attr("recorded") ?? "") : undefined,
       ]);
       if (!doc) return;
       const conn = connect({ datasets: parseDatasets(attr("datasets") ?? ""), apiUrl: attr("api-url") ?? undefined });
       const sources = await conn.sources();
       if (run !== this.#run) return;
       this.innerHTML = `<div></div>${attributionHtml(sources)}`;
-      const drawn = await renderDoc(this.firstElementChild as HTMLElement, doc, { connection: conn, answers, theme: themeOf(attr("theme")) });
+      const drawn = await renderDoc(this.firstElementChild as HTMLElement, doc, { connection: conn, recorded, theme: themeOf(attr("theme")) });
       if (run !== this.#run) return drawn.finalize();
       this.#finalize = drawn.finalize;
     } catch (e) {

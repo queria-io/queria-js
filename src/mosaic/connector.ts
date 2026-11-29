@@ -45,6 +45,25 @@ export const recordingConnector = (inner: Connector): Connector & { answers: Ans
   return { answers, query, stop: () => (recording = false) } as Connector & { answers: Answers; stop: () => void };
 };
 
+/**
+ * The answers recorded from a document, with the version of each dataset they were read from (qualified name to
+ * version ID). A document whose datasets have moved on since is drawn by DuckDB instead.
+ */
+export type Recorded = { versions: Record<string, string>; answers: Answers };
+
+/** The version ID of each dataset, from the catalog URL the API returned (`?v=`) */
+export const versionsOf = (datasets: readonly { qualified_name: string; catalog_url: string; versioned_catalog_url?: string }[]): Record<string, string> =>
+  Object.fromEntries(
+    datasets.flatMap((d) => {
+      const v = new URL(d.versioned_catalog_url ?? d.catalog_url).searchParams.get("v");
+      return v === null ? [] : [[d.qualified_name, v]];
+    }),
+  );
+
+/** Whether the answers were recorded from the versions read now */
+export const sameVersions = (recorded: Record<string, string>, now: Record<string, string>): boolean =>
+  Object.entries(recorded).every(([name, v]) => now[name] === v);
+
 /** The error of a query that has no recorded answer and no fallback. */
 export class NoAnswerError extends Error {
   constructor(readonly sql: string) {

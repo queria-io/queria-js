@@ -2,7 +2,7 @@
 import type { Connector, Param, Selection } from "@uwdata/mosaic-core";
 import type { Connection } from "../client.js";
 import { fontOf, toneOf, type Tone } from "../render/chart.js";
-import { queriaConnector, recordingConnector, replayConnector, type Answers } from "./connector.js";
+import { queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
 import type { ComputeData, ComputeFn } from "./compute.js";
 import { hashOf, usedData } from "./theme.js";
 
@@ -32,12 +32,15 @@ export type Doc = {
 
 export type RenderDocOptions = {
   /** Runs the SQL. Needed unless every query has a recorded answer. */
-  connection?: Pick<Connection, "arrow">;
-  /** Recorded answers: queries are answered from them, and the others go to the connection. */
-  answers?: Answers;
+  connection?: Pick<Connection, "arrow" | "sources">;
+  /**
+   * Recorded answers: queries are answered from them, and the others go to the connection. With a connection, they
+   * are used only when every dataset is still at the version they were recorded from.
+   */
+  recorded?: Recorded;
   /** A Mosaic Connector of your own, used instead of the connection. */
   connector?: Connector;
-  /** Keep every query and its answer, read back with `answers()`. */
+  /** Keep every query and its answer, read back with `recorded()`. */
   record?: boolean;
   /** Light or dark colors. By default, dark when the element's text is light. */
   theme?: Tone;
@@ -56,8 +59,8 @@ export type RenderedDoc = {
   params: Map<string, Param<unknown> | Selection>;
   /** Resolves once every query has been answered and the plots have drawn their results */
   settled: () => Promise<void>;
-  /** The queries asked so far and their answers, when `record` is set */
-  answers: () => Answers;
+  /** The queries of the first view and their answers, with the versions of the datasets, when `record` is set */
+  recorded: () => Promise<Recorded>;
   finalize: () => void;
 };
 
@@ -153,7 +156,7 @@ const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
 
 /**
  * Draw a document into an element. Its data become tables in DuckDB once, and its blocks are drawn by one Mosaic
- * coordinator, so a selection in one block filters the others. With `answers`, recorded queries are answered without
+ * coordinator, so a selection in one block filters the others. With `recorded`, recorded queries are answered without
  * DuckDB; the others go to the connection.
  */
 export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOptions = {}): Promise<RenderedDoc> => {
@@ -166,7 +169,9 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const data = doc.data ?? {};
   const schema = `q_${hashOf(JSON.stringify(usedData(data, specs.map((f) => f.block.spec))))}`;
   const live = options.connector ?? (options.connection ? queriaConnector(options.connection, { schema }) : undefined);
-  const replay = options.answers ? replayConnector(options.answers, { fallback: live }) : undefined;
+  const versions = async () => versionsOf((await options.connection?.sources()) ?? []);
+  const fresh = options.recorded && options.connection ? sameVersions(options.recorded.versions, await versions()) : true;
+  const replay = options.recorded && fresh ? replayConnector(options.recorded.answers, { fallback: live }) : undefined;
   const base = replay ?? live;
   if (!base) throw new Error("renderDoc needs a connection, a connector or recorded answers");
   const recorder = options.record ? recordingConnector(base) : undefined;
@@ -193,7 +198,7 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   return {
     params: drawn.params,
     settled: drawn.settled,
-    answers: () => ({ ...recorder?.answers }),
+    recorded: async () => ({ versions: await versions(), answers: { ...recorder?.answers } }),
     finalize: () => {
       drawn.finalize();
       el.replaceChildren();
