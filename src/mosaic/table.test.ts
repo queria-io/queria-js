@@ -136,3 +136,21 @@ it("shows the first rows from tableAnswers without a database", async () => {
     ["13102", "", ""],
   ]);
 });
+
+it("asks for the next rows on a wheel when the rows do not fill the table", async () => {
+  const { Coordinator } = await import("@uwdata/mosaic-core");
+  const { replayConnector } = await import("./connector.js");
+  const { tableAnswers } = await import("./table.js");
+  const columns = [{ name: "id", type: "BIGINT" }];
+  const rows = Array.from({ length: 10 }, (_, id) => ({ id }));
+  const asked: string[] = [];
+  const connector = replayConnector(tableAnswers("t", columns, rows, { rowBatch: 10 }), {
+    fallback: { query: async ({ sql }: { sql: string }) => (asked.push(sql), new Promise(() => {})) } as never,
+  });
+  const el = queriaTable(new Coordinator(connector, { logger: null }), { from: "t", columns: ["id"], rowBatch: 10 });
+  for (let i = 0; i < 50 && el.querySelectorAll("tbody tr").length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(asked).toEqual([]);
+  el.dispatchEvent(new Event("wheel"));
+  for (let i = 0; i < 50 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(asked.some((sql) => /LIMIT 10 OFFSET 10/.test(sql))).toBe(true);
+});

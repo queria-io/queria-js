@@ -107,6 +107,23 @@ class QueriaTableInput extends Table {
     this.requestQuery(this.query(this.filterBy?.predicate(this)));
   }
 
+  // Rows that do not fill the table give no scroll to load more on, such as a short record (tableAnswers with a
+  // small rowBatch). The next rows are then fetched when the reader wheels or swipes over the table.
+  override update(): this {
+    super.update();
+    const el = this.element;
+    if (!this.loaded && el.scrollHeight <= el.clientHeight) {
+      const more = () => {
+        if (this.loaded || this.isPending) return;
+        this.isPending = true;
+        this.requestData(this.offset + this.limit);
+      };
+      el.addEventListener("wheel", more, { once: true, passive: true });
+      el.addEventListener("touchmove", more, { once: true, passive: true });
+    }
+    return this;
+  }
+
   // A query that fails, such as a sort that a record without a fallback cannot answer, keeps the rows shown and stops
   // loading more on scroll until the rows are asked for again.
   override queryError(error: Parameters<Table["queryError"]>[0]): this {
