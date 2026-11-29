@@ -106,7 +106,7 @@ const frame = (block: DocBlock, text: RenderDocOptions["text"]) => {
     if (text) text(block.markdown, body, els);
     else Object.assign(body.style, { whiteSpace: "pre-line" }), body.append(...splitTextValues(block.markdown, (i) => els[i]));
   } else if (block.type === "image" && SAFE_SRC.test(block.src)) {
-    const img = Object.assign(document.createElement("img"), { src: block.src, alt: block.alt, style: "max-width:100%" });
+    const img = Object.assign(document.createElement("img"), { src: block.src, alt: block.alt, style: "max-width:100%;height:auto" });
     if (block.width) img.width = block.width;
     if (block.height) img.height = block.height;
     body.append(img);
