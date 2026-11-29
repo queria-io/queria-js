@@ -5,7 +5,8 @@ import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/chart.js";
 import { queriaMap, type MapContext, type MapOptions } from "./map.js";
 import { queriaTable, type TableInputOptions } from "./table.js";
-import { usedData, withLook } from "./theme.js";
+import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
+import { readersOf, usedData, withLook } from "./theme.js";
 
 type Spec = Record<string, unknown>;
 
@@ -20,6 +21,10 @@ export type DrawOptions = {
   font: string;
   locale?: string;
   cooperativeGestures?: boolean;
+  /** The functions data of type "compute" name */
+  functions?: Readonly<Record<string, ComputeFn>>;
+  /** Called before computed data first change, when the recorded answers stop matching */
+  onCompute?: () => void;
 };
 
 export type Drawn = {
@@ -56,9 +61,48 @@ export const drawSpecs = async (
   });
   const look = { tone: options.tone, font: options.font, locale: options.locale };
   const specs = targets.map((t) => withLook(t.spec, look));
-  const tables = Object.fromEntries(Object.entries(usedData(data, specs)).map(([name, d]) => [name, { replace: true, ...d }]));
+  const used = usedData(data, specs);
+  const computed = Object.entries(used).filter((e): e is [string, ComputeData] => isCompute(e[1]));
+  const tables = Object.fromEntries(Object.entries(used).filter(([, d]) => !isCompute(d)).map(([name, d]) => [name, { replace: true, ...d }]));
+  const compute = async (name: string, d: ComputeData, value: (param: string) => unknown): Promise<void> => {
+    const fn = options.functions?.[d.fn];
+    if (!fn) throw new Error(`No function "${d.fn}" for the data "${name}"`);
+    const args = argValues(d.args, value);
+    // Until every arg has a value, the table is there with no rows.
+    const rows = Object.values(args).some((v) => v === null || v === undefined)
+      ? []
+      : await fn.run(args, { query: (sql) => coordinator.query(sql) as Promise<ComputeTable> });
+    for (const sql of tableStatements(name, fn.columns, rows)) await coordinator.exec(sql);
+  };
+  // The tables are there before Mosaic makes the data that read them.
+  for (const [name, d] of computed) await compute(name, d, (p) => declaredValue(params, p));
   const ast = parseSpec({ data: tables, params, vconcat: specs } as never, { inputs: INPUTS } as never);
   const { element } = await astToDOM(ast, { api, params: active } as never);
+  // A change of an arg computes the table again, makes the data that read it again, and queries every view again.
+  // Params set together, such as the longitude and latitude of a click, compute once.
+  let changed = false;
+  let running = Promise.resolve();
+  const queued = new Set<string>();
+  computed.forEach(([name, d]) =>
+    argParams(d.args).forEach((p) =>
+      active.get(p)?.addEventListener("value", () => {
+        if (queued.has(name)) return;
+        queued.add(name);
+        if (!changed) options.onCompute?.();
+        changed = true;
+        running = running
+          .then(async () => {
+            queued.delete(name);
+            await compute(name, d, (q) => paramValue(active.get(q)));
+            for (const r of readersOf(data, name).filter((n) => n in tables))
+              await coordinator.exec(`CREATE OR REPLACE TABLE "${r}" AS ${String(used[r].query)}`);
+            coordinator.clear({ clients: false, cache: true });
+            [...coordinator.clients].forEach((c) => void c.requestQuery());
+          })
+          .catch((e: unknown) => console.error(e));
+      }),
+    ),
+  );
   const children = [...element.children] as HTMLElement[];
   targets.forEach((t, i) => children[i] && t.el.replaceChildren(children[i]));
   const settled = async (): Promise<void> => {

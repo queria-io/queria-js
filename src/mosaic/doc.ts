@@ -1,8 +1,9 @@
-// Documents of version 3: Mosaic's data and params shared by blocks laid out as a report, a dashboard or a map.
+// Documents of version 3: Mosaic's data and params shared by blocks laid out in reading order or on a grid.
 import type { Connector, Param, Selection } from "@uwdata/mosaic-core";
 import type { Connection } from "../client.js";
 import { fontOf, toneOf, type Tone } from "../render/chart.js";
 import { queriaConnector, recordingConnector, replayConnector, type Answers } from "./connector.js";
+import type { ComputeData, ComputeFn } from "./compute.js";
 import { hashOf, usedData } from "./theme.js";
 
 type Spec = Record<string, unknown>;
@@ -23,7 +24,8 @@ export type Doc = {
   /** flow: blocks in reading order; grid: on 12 columns by `place` */
   layout?: "flow" | "grid";
   tabs?: { id: string; title: string }[];
-  data?: Record<string, { type: "table"; query: string } & Spec>;
+  /** Mosaic's data, and data computed by a function of `functions` */
+  data?: Record<string, ({ type: "table"; query: string } & Spec) | ComputeData>;
   params?: Record<string, unknown>;
   blocks: DocBlock[];
 };
@@ -45,6 +47,8 @@ export type RenderDocOptions = {
   text?: (markdown: string, el: HTMLElement) => void;
   /** Zoom maps with Ctrl and the wheel only, so the page scrolls past them. */
   cooperativeGestures?: boolean;
+  /** The functions data of type "compute" call, by name */
+  functions?: Readonly<Record<string, ComputeFn>>;
 };
 
 export type RenderedDoc = {
@@ -162,19 +166,34 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const data = doc.data ?? {};
   const schema = `q_${hashOf(JSON.stringify(usedData(data, specs.map((f) => f.block.spec))))}`;
   const live = options.connector ?? (options.connection ? queriaConnector(options.connection, { schema }) : undefined);
-  const base = options.answers ? replayConnector(options.answers, { fallback: live }) : live;
+  const replay = options.answers ? replayConnector(options.answers, { fallback: live }) : undefined;
+  const base = replay ?? live;
   if (!base) throw new Error("renderDoc needs a connection, a connector or recorded answers");
-  const connector = options.record ? recordingConnector(base) : base;
+  const recorder = options.record ? recordingConnector(base) : undefined;
+  const connector = recorder ?? base;
   const { drawSpecs } = await import("./render.js");
   const targets = specs.map(({ block, body }) => {
     const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
     return { el: body, spec: sized(block.spec, body.clientWidth, height) };
   });
-  const drawn = await drawSpecs(targets, data, doc.params ?? {}, { connector, schema, tone, font, locale, cooperativeGestures: options.cooperativeGestures });
+  const drawn = await drawSpecs(targets, data, doc.params ?? {}, {
+    connector,
+    schema,
+    tone,
+    font,
+    locale,
+    cooperativeGestures: options.cooperativeGestures,
+    functions: options.functions,
+    // Recorded answers are of the first view: once computed data change, the queries go to DuckDB.
+    onCompute: () => {
+      replay?.live();
+      recorder?.stop();
+    },
+  });
   return {
     params: drawn.params,
     settled: drawn.settled,
-    answers: () => ("answers" in connector ? { ...(connector.answers as Answers) } : {}),
+    answers: () => ({ ...recorder?.answers }),
     finalize: () => {
       drawn.finalize();
       el.replaceChildren();

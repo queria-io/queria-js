@@ -33,14 +33,16 @@ const bytesOf = (res: unknown): Uint8Array => {
 };
 
 /** Pass every query to `inner` and keep the answers, so the same views can be drawn later without DuckDB. */
-export const recordingConnector = (inner: Connector): Connector & { answers: Answers } => {
+export const recordingConnector = (inner: Connector): Connector & { answers: Answers; stop: () => void } => {
   const answers: Answers = {};
+  let recording = true;
   const query = async (req: Request, options?: object) => {
     const res = await (inner.query as (r: Request, o?: object) => Promise<unknown>)(req, options);
-    if (req.type !== "exec") answers[req.sql] = base64(bytesOf(res));
+    if (recording && req.type !== "exec") answers[req.sql] = base64(bytesOf(res));
     return res;
   };
-  return { answers, query } as Connector & { answers: Answers };
+  // After stop(), answers are not kept: the record is of the first view.
+  return { answers, query, stop: () => (recording = false) } as Connector & { answers: Answers; stop: () => void };
 };
 
 /** The error of a query that has no recorded answer and no fallback. */
@@ -56,23 +58,25 @@ export class NoAnswerError extends Error {
  * DuckDB starts. A query that is not in the record goes to `fallback`, such as queriaConnector; without one it fails
  * with a NoAnswerError.
  */
-export const replayConnector = (answers: Answers, { fallback }: { fallback?: Connector } = {}): Connector => {
+export const replayConnector = (answers: Answers, { fallback }: { fallback?: Connector } = {}): Connector & { live: () => void } => {
   const run = fallback?.query as ((r: Request, o?: object) => Promise<unknown>) | undefined;
   // The fallback needs the tables the statements create. They are kept, and run there once a query misses.
   const execs: Request[] = [];
   let ready: Promise<unknown> | null = null;
+  let replaying = true;
   const query = async (req: Request, options?: object): Promise<unknown> => {
     if (req.type === "exec") {
       if (ready === null) execs.push(req);
       else await (ready = ready.then(() => run?.(req)));
       return undefined;
     }
-    const hit = answers[req.sql];
+    const hit = replaying ? answers[req.sql] : undefined;
     if (hit !== undefined) return unbase64(hit);
     if (!run) throw new NoAnswerError(req.sql);
     ready ??= execs.reduce<Promise<unknown>>((p, e) => p.then(() => run(e)), Promise.resolve());
     await ready;
     return run(req, options);
   };
-  return { query } as Connector;
+  // After live(), every query goes to the fallback, such as when the data the record was made from have changed.
+  return { query, live: () => (replaying = false) } as Connector & { live: () => void };
 };

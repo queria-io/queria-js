@@ -111,6 +111,25 @@ export const fromNames = (spec: unknown): Set<string> => {
   return out;
 };
 
+/** Whether the SQL of a data definition reads the table `name` */
+export const readsName = (d: Spec, name: string): boolean =>
+  typeof d.query === "string" && new RegExp(`(^|[^A-Za-z0-9_."])${name}($|[^A-Za-z0-9_"])`).test(d.query);
+
+/** The data whose SQL reads `name`, directly or through other data, in the order they are defined */
+export const readersOf = (data: Readonly<Record<string, Spec>>, name: string): string[] => {
+  const found = new Set<string>([name]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [n, d] of Object.entries(data))
+      if (!found.has(n) && [...found].some((f) => readsName(d, f))) {
+        found.add(n);
+        grew = true;
+      }
+  }
+  return Object.keys(data).filter((n) => n !== name && found.has(n));
+};
+
 /**
  * The data definitions the specs read, and the ones those read in their SQL, in the order they are defined. Data
  * that nothing reads (such as SQL that checks a figure in the text) is not made into a table.
@@ -123,9 +142,8 @@ export const usedData = (data: Readonly<Record<string, Spec>>, specs: readonly u
   while (grew) {
     grew = false;
     for (const n of [...used]) {
-      const query = typeof data[n].query === "string" ? data[n].query : "";
       for (const other of names)
-        if (!used.has(other) && new RegExp(`(^|[^A-Za-z0-9_."])${other}($|[^A-Za-z0-9_"])`).test(query)) {
+        if (!used.has(other) && readsName(data[n], other)) {
           used.add(other);
           grew = true;
         }

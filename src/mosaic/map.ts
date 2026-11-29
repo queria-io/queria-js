@@ -39,8 +39,14 @@ export type MapMark = {
   [key: string]: Value | Selection | undefined;
 };
 
-/** An interactor: it acts on the mark before it. `toggle` selects the area or point clicked, and clears it on a second click. */
-export type MapInteractor = { select: "toggle"; as: string | Selection };
+/**
+ * An interactor. `toggle` acts on the mark before it: it selects the area or point clicked, and clears it on a second
+ * click. `click` puts the point clicked into the Params `lng` and `lat`, and shows it as a marker that can be dragged;
+ * with `radius` (meters, a number or a Param), a circle around it.
+ */
+export type MapInteractor =
+  | { select: "toggle"; as: string | Selection }
+  | { select: "click"; lng: string; lat: string; radius?: number | string };
 
 export type MapOptions = {
   entries: (MapMark | MapInteractor)[];
@@ -392,6 +398,54 @@ const toggle = async (client: LayerClient, selection: Selection): Promise<void> 
   });
 };
 
+/** A circle of `meters` around a point, as a polygon of 64 sides */
+export const circle = (lng: number, lat: number, meters: number): [number, number][] => {
+  const dLat = meters / 111_320;
+  const dLng = dLat / Math.cos((lat * Math.PI) / 180);
+  return Array.from({ length: 65 }, (_, i) => {
+    const a = (i / 64) * 2 * Math.PI;
+    return [lng + dLng * Math.cos(a), lat + dLat * Math.sin(a)];
+  });
+};
+
+/** Put the point clicked, or the marker dragged, into the Params; draw the marker and the circle at their values. */
+const click = async (view: MapView, e: Extract<MapInteractor, { select: "click" }>): Promise<void> => {
+  const { ctx } = view;
+  const param = (ref: string | number | undefined) => (typeof ref === "string" ? resolve(ctx, ref, () => Param.value<unknown>(null)) : undefined);
+  const [lng, lat, radius] = [param(e.lng), param(e.lat), param(e.radius)];
+  if (!lng || !lat) return;
+  const map = await view.ready;
+  const maplibregl = await loadMaplibre();
+  const marker = new maplibregl.Marker({ color: "#7846be", draggable: true });
+  const id = `queria-click-${Math.random().toString(36).slice(2)}`;
+  map.addSource(id, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id, type: "fill", source: id, paint: { "fill-color": "#7846be", "fill-opacity": 0.1 } });
+  map.addLayer({ id: `${id}-line`, type: "line", source: id, paint: { "line-color": "#7846be", "line-width": 2 } });
+  const meters = (): number => Number(typeof e.radius === "number" ? e.radius : (radius?.value ?? 0));
+  const draw = (): void => {
+    const [x, y] = [lng.value, lat.value];
+    const at = typeof x === "number" && typeof y === "number";
+    if (at) marker.setLngLat([x, y]).addTo(map);
+    else marker.remove();
+    const ring = at && meters() > 0 ? circle(x, y, meters()) : null;
+    (map.getSource(id) as { setData(d: unknown): void } | undefined)?.setData({
+      type: "FeatureCollection",
+      features: ring ? [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring] } }] : [],
+    });
+  };
+  const set = (x: number, y: number): void => {
+    lng.update(x);
+    lat.update(y);
+  };
+  [lng, lat, radius].forEach((p) => p?.addEventListener("value", draw));
+  map.on("click", (ev) => set(ev.lngLat.lng, ev.lngLat.lat));
+  marker.on("dragend", () => {
+    const at = marker.getLngLat();
+    set(at.lng, at.lat);
+  });
+  draw();
+};
+
 /** queriaMap(options): the element of a map whose marks are Mosaic clients of the coordinator. */
 export const queriaMap = (coordinator: { connect(c: MosaicClient): unknown }, ctx: MapContext, options: MapOptions): HTMLElement => {
   const view = new MapView(options, ctx);
@@ -404,6 +458,10 @@ export const queriaMap = (coordinator: { connect(c: MosaicClient): unknown }, ct
       last = client;
       // Large point layers query the bounds in view, so the clients start once the map is there.
       void view.ready.then(() => coordinator.connect(client));
+      return;
+    }
+    if (e.select === "click") {
+      void click(view, e);
       return;
     }
     if (e.select === "toggle" && last) {
