@@ -14,7 +14,7 @@ type Value = string | number | boolean | null | Record<string, unknown> | unknow
 /** A mark of the map. Values written "$name" are Params or Selections of the document. */
 export type MapMark = {
   mark: "area" | "dot" | "geo" | "arrow" | "grid";
-  /** A table of the document, or the rows themselves, as in Plot's marks. Rows are drawn as they are, with no SQL. */
+  /** A table of the document, or the rows themselves, as in Plot's marks. Rows are drawn as they are, with no SQL: `filter` and aggregates do not apply to them. */
   data: { from: string; filterBy?: string | Selection } | Record<string, unknown>[];
   /** area: the level of the area codes and their column */
   area?: AreaLevel;
@@ -26,7 +26,7 @@ export type MapMark = {
   minZoom?: number;
   /** grid: drawn below this zoom. The grid counts the points in view in squares of Japan's grid square codes. */
   maxZoom?: number;
-  /** geo: a column of GeoJSON text */
+  /** geo: a column of GeoJSON text or objects */
   geometry?: string;
   /** arrow: the longitude and latitude columns of where it starts (x1, y1) and ends (x2, y2), as in Plot's arrow */
   x1?: string;
@@ -245,6 +245,10 @@ class LayerClient extends MosaicClient {
   domain: unknown[] | undefined;
   /** The rows drawn, for the selection of a clicked point */
   rows: Record<string, unknown>[] = [];
+  /** The columns a toggle after the mark selects: the query reads them too, so the rows drawn have them. */
+  keys: string[] = [];
+  /** The result deck.gl drew, for the values of a clicked dot */
+  private points: ArrowTable | null = null;
   private deck: DeckPoints | null = null;
   /** Whether the last result had no rows */
   private empty = false;
@@ -319,7 +323,7 @@ class LayerClient extends MosaicClient {
         .where(where)
         .groupby(m.code);
     }
-    const plain = Object.fromEntries([...(fillName && fill && !fill.aggregate ? [fillName] : []), ...extra].map((c) => [c, column(c)]));
+    const plain = Object.fromEntries([...(fillName && fill && !fill.aggregate ? [fillName] : []), ...extra, ...this.keys].map((c) => [c, column(c)]));
     if (m.mark === "arrow") {
       const ends = [m.x1, m.y1, m.x2, m.y2];
       if (!ends.every((c): c is string => typeof c === "string")) throw new Error('An "arrow" mark needs "x1", "y1", "x2" and "y2"');
@@ -395,6 +399,7 @@ class LayerClient extends MosaicClient {
       const name = channelName(m.fill);
       if (this.domain === undefined && name !== undefined && table.numRows > 0) this.domain = domainOf(Array.from(table.getChild(name)?.toArray() ?? []));
       this.deck ??= new DeckPoints(map, this.id);
+      this.points = table;
       this.added = await this.deck.draw(table, this.layer() as DotLayer, { index: this.index, locale: this.view.ctx.locale });
       this.view.drawLegend();
       if (!this.inView) this.view.fit(boundsOf(table, m.lng as string, m.lat as string));
@@ -430,6 +435,13 @@ class LayerClient extends MosaicClient {
   /** The position of the point drawn by deck.gl under the pixel, if any */
   pick(point: { x: number; y: number }): [number, number] | null {
     return this.deck?.pick(point) ?? null;
+  }
+
+  /** The values of `columns` in the row of the point drawn by deck.gl under the pixel, if any */
+  pickValues(point: { x: number; y: number }, columns: string[]): unknown[] | null {
+    const i = this.deck?.pickIndex(point) ?? null;
+    const table = this.points;
+    return i === null || !table ? null : columns.map((c) => table.getChild(c)?.at(i));
   }
 
   legend(): AddedMapLayer[] {
@@ -493,7 +505,8 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
   }
   let selected: string | null = null;
   map.on("click", (e) => {
-    const layers = [client.id, `${client.id}-point`].filter((id) => map.getLayer(id));
+    // A "geo" mark draws lines and arrowheads in layers of their own: a click on them selects the row too.
+    const layers = [client.id, `${client.id}-line`, `${client.id}-head`, `${client.id}-point`].filter((id) => map.getLayer(id));
     const f = layers.length ? map.queryRenderedFeatures(e.point, { layers })[0] : undefined;
     if (m.mark === "area") {
       const tile = f ? String(f.properties.code) : null;
@@ -505,7 +518,7 @@ const toggle = async (client: LayerClient, selection: Selection, columns?: strin
     // The rendered feature's coordinates are rounded to the tile: the row's own values are what the SQL compares.
     const row = typeof f?.properties.row === "number" ? client.rows[f.properties.row] : undefined;
     const fields = columns ?? [m.lng as string, m.lat as string];
-    const values = columns ? (row ? columns.map((c) => row[c]) : null) : (client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null));
+    const values = columns ? (row ? columns.map((c) => row[c]) : client.pickValues(e.point, columns)) : (client.pick(e.point) ?? (row ? [Number(row[m.lng as string]), Number(row[m.lat as string])] : null));
     const key = values ? JSON.stringify(values) : null;
     selected = key === null || key === selected ? null : key;
     selection.update(clausePoints(fields, selected === null || values === null ? null : [values], { source: client }));
@@ -679,7 +692,11 @@ export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: Ma
       view.layers.push(client);
       last = client;
       if (Array.isArray(e.data)) {
-        if (e.mark === "grid") throw new Error('A "grid" mark counts the rows of a table: give it {"from": ...}');
+        // Reported like a mark whose query cannot be made, so the other blocks of the document are still drawn.
+        if (e.mark === "grid") {
+          client.queryError(new Error('A "grid" mark counts the rows of a table: give it {"from": ...}'));
+          return;
+        }
         void track(ctx, view.ready.then(() => client.queryResult(rowsTable(e.data as Record<string, unknown>[]))));
         return;
       }
@@ -698,6 +715,8 @@ export const queriaMap = (coordinator: Coordinator, ctx: MapContext, options: Ma
     if (e.select === "toggle" && last) {
       const selection = resolve(ctx, e.as, () => Selection.intersect());
       const client = last;
+      // Set before the client connects, once the map is there: its first query reads the columns.
+      if (e.columns && client.mark.mark !== "area") client.keys = [...new Set([...client.keys, ...e.columns])];
       if (selection) void toggle(client, selection, e.columns);
     }
   });

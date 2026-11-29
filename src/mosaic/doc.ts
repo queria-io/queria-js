@@ -5,7 +5,7 @@ import { fontOf, toneOf, type Tone } from "../render/look.js";
 import { bytesOf, queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
 import type { ComputeData, ComputeFn } from "./compute.js";
 import type { SearchFn } from "../mosaic-map/map.js";
-import { hashOf, usedData } from "./theme.js";
+import { fromNames, hashOf, usedData } from "./theme.js";
 
 type Spec = Record<string, unknown>;
 
@@ -183,6 +183,8 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const fresh = options.recorded && options.connection ? sameVersions(options.recorded.versions, await versions()) : true;
   const replay = options.recorded && fresh ? replayConnector(options.recorded.answers, { fallback: live }) : undefined;
   // A document whose marks are given their rows sends no SQL, and needs no connection.
+  const reads = specs.some((f) => fromNames(f.block.spec).size > 0);
+  if (!replay && !live && reads) throw new Error("renderDoc needs a connection, a connector or recorded answers");
   const base = replay ?? live ?? replayConnector({});
   const recorder = options.record ? recordingConnector(base) : undefined;
   const connector = recorder ?? base;
