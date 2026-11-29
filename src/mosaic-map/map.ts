@@ -98,14 +98,14 @@ const track = <T,>(ctx: MapContext, p: Promise<T>): Promise<T> => {
 const AGGREGATES: Record<string, (c: string) => ExprNode> = { avg, sum, min, max, median, mode, first, last, stddev, variance };
 
 /** The SQL of a channel: a column, or an aggregate. Params named in {"sql": ...} are written in as literals. */
-const channel = (v: MapMark["fill"], params: (sql: string) => string): { expr: ExprNode; aggregate: boolean } | null => {
+export const channel = (v: MapMark["fill"], params: (sql: string) => string): { expr: ExprNode; aggregate: boolean } | null => {
   if (v === undefined || v === null) return null;
   if (typeof v === "string") return { expr: column(v), aggregate: false };
   const [[fn, arg]] = Object.entries(v);
   if (fn === "sql" && typeof arg === "string") return { expr: verbatim(params(arg)), aggregate: true };
   if (fn === "count") return { expr: typeof arg === "string" ? count(arg) : count(), aggregate: true };
   const agg = AGGREGATES[fn];
-  if (!agg || typeof arg !== "string") throw new Error(`The map cannot read the channel ${JSON.stringify(v)}`);
+  if (!agg || typeof arg !== "string") throw new Error(`Cannot read the channel ${JSON.stringify(v)}`);
   return { expr: agg(arg), aggregate: true };
 };
 

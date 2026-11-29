@@ -1,14 +1,21 @@
-import type { Rows } from "./look.js";
-import { esc } from "./escape.js";
+// One number of a data shown large, with its change from another number under it: Queria's KPI input
+// ({"input": "kpi", "from", "filterBy", "value", "compare", ...}). The numbers are aggregates over the rows the
+// selection lets through, so a selection in another view changes them.
+import { MosaicClient, type Selection } from "@uwdata/mosaic-core";
+import { Query, type FilterExpr } from "@uwdata/mosaic-sql";
+import { channel } from "../mosaic-map/map.js";
+import { esc } from "../render/escape.js";
+
+/** A column, or one aggregate such as {"sum": "population"} or {"sql": "sum(a) / sum(b)"} */
+type Channel = string | Record<string, string | null>;
 
 export type KpiOptions = {
-  /** The column of the number shown large. It is read from the last row. */
-  value: string;
-  /**
-   * The column of the number to compare with, read from the last row. Without it, the value of the row before the
-   * last is compared, so rows ordered by year give the change from the year before.
-   */
-  compare?: string;
+  from: string;
+  filterBy?: Selection;
+  /** The number shown large. A column reads the first row, for a data of one row. */
+  value: Channel;
+  /** The number to compare with, as `value` */
+  compare?: Channel;
   /** Text above the number, such as "人口". */
   label?: string;
   /** Text after the number, such as "人". With "%", the change is written in points (pt) instead of as a rate. */
@@ -24,13 +31,6 @@ const num = (v: unknown): number | undefined => {
   return typeof n === "number" && Number.isFinite(n) ? n : undefined;
 };
 
-/** The number and the one it is compared with. Either is undefined when it is missing or not a number. */
-export const kpiValues = (rows: Rows, { value, compare }: Pick<KpiOptions, "value" | "compare">): { current?: number; previous?: number } => {
-  const last = rows.at(-1);
-  const before = compare === undefined ? rows.at(-2)?.[value] : last?.[compare];
-  return { current: num(last?.[value]), previous: num(before) };
-};
-
 /** A number for the reader: 万 and 億 on Japanese pages (K, M, B elsewhere) from 10,000 when compact, else in full. */
 export const kpiNumber = (v: number, lang: string, compact = true): string =>
   compact && Math.abs(v) >= 1e4
@@ -43,15 +43,9 @@ export const changeRate = (current: number, previous: number): string | undefine
 
 const signed = (d: number, lang: string, compact: boolean): string => `${d >= 0 ? "+" : "−"}${kpiNumber(Math.abs(d), lang, compact)}`;
 
-/**
- * Draw one number large, with its change from another number under it, such as the population and the change from the
- * year before. Text takes the page's font and color; the change is not colored, as a rise is not always good.
- */
-export const renderKpi = (el: HTMLElement, rows: Rows, options: KpiOptions): { finalize: () => void } => {
+/** The HTML of one number large, with its change from `previous` under it. The change is not colored, as a rise is not always good. */
+export const kpiHtml = (current: number | undefined, previous: number | undefined, options: KpiOptions, lang: string): string => {
   const { label, unit = "", compact = true } = options;
-  const lang = el.closest("[lang]")?.getAttribute("lang") ?? "ja";
-  const ja = lang.startsWith("ja");
-  const { current, previous } = kpiValues(rows, options);
   const head = label ? `<div style="font-size:13px;opacity:.7">${esc(label)}</div>` : "";
   const big =
     current === undefined
@@ -63,11 +57,42 @@ export const renderKpi = (el: HTMLElement, rows: Rows, options: KpiOptions): { f
   const rate = current !== undefined && previous !== undefined && !percent ? changeRate(current, previous) : undefined;
   const diff = current !== undefined && previous !== undefined ? signed(current - previous, lang, compact) + (percent ? "pt" : unit) : undefined;
   const change = diff
-    ? `<div style="font-size:13px;opacity:.7;font-variant-numeric:tabular-nums">${esc(options.compareLabel ?? (ja ? "前年比" : "vs previous year"))} ` +
+    ? `<div style="font-size:13px;opacity:.7;font-variant-numeric:tabular-nums">${esc(options.compareLabel ?? (lang.startsWith("ja") ? "前年比" : "vs previous year"))} ` +
       `<span style="white-space:nowrap">${esc(rate ? `${rate} (${diff})` : diff)}</span></div>`
     : "";
-  const box = Object.assign(document.createElement("div"), { className: "queria-kpi-value" });
-  box.innerHTML = head + big + change;
-  el.append(box);
-  return { finalize: () => box.remove() };
+  return head + big + change;
+};
+
+class KpiClient extends MosaicClient {
+  readonly element = Object.assign(document.createElement("div"), { className: "queria-kpi-value" });
+
+  constructor(
+    readonly options: KpiOptions,
+    readonly lang: string,
+  ) {
+    super(options.filterBy);
+  }
+
+  query(filter: FilterExpr | null = []): Query {
+    const { from, value, compare } = this.options;
+    const v = channel(value, (s) => s);
+    const c = channel(compare, (s) => s);
+    return Query.from(from)
+      .select({ ...(v && { value: v.expr }), ...(c && { compare: c.expr }) })
+      .where(filter ?? [])
+      .limit(1);
+  }
+
+  queryResult(data: unknown): this {
+    const row = (data as { toArray(): Record<string, unknown>[] }).toArray()[0];
+    this.element.innerHTML = kpiHtml(num(row?.value), num(row?.compare), this.options, this.lang);
+    return this;
+  }
+}
+
+/** The element of a KPI input. Numbers are written in `locale`, or Japanese by default. */
+export const queriaKpi = (coordinator: { connect(c: MosaicClient): unknown }, options: KpiOptions, locale = "ja"): HTMLElement => {
+  const client = new KpiClient(options, locale);
+  coordinator.connect(client);
+  return client.element;
 };

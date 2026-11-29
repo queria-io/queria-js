@@ -4,3 +4,4 @@ export { FORMATS, formatOf, type FormatName } from "./theme.js";
 export type { ComputeData, ComputeFn, ComputeTable } from "./compute.js";
 export type { SearchFn } from "../mosaic-map/map.js";
 export { specPng, specSvg, type SpecImageOptions } from "./image.js";
+export type { KpiOptions } from "./kpi.js";
