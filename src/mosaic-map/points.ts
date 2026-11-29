@@ -58,6 +58,16 @@ type Shared = {
 
 const shared = new WeakMap<MapLibreMap, Shared>();
 
+/**
+ * deck.gl's MapboxOverlay reads `map.transform`, which MapLibre 6 moved to the map's camera. Give such a map a
+ * `transform` that reads the camera's, so the points are drawn with both versions.
+ */
+export const withTransform = (map: object): void => {
+  if ("transform" in map || !("_camera" in map)) return;
+  const camera = map._camera;
+  if (typeof camera === "object" && camera !== null && "transform" in camera) Object.defineProperty(map, "transform", { configurable: true, get: () => camera.transform });
+};
+
 /** Points drawn by deck.gl in the MapLibre map's WebGL context. */
 export class DeckPoints {
   private current: Overlay | null = null;
@@ -73,6 +83,7 @@ export class DeckPoints {
     if (found) return found;
     const tooltips = new Map<string, (i: number) => string | null>();
     const overlay = import("@deck.gl/mapbox").then(({ MapboxOverlay }) => {
+      withTransform(this.map);
       const o = new MapboxOverlay({
         interleaved: true,
         layers: [],
