@@ -30,9 +30,14 @@ describe("cellText", () => {
     expect(cellText(13101n, false)).toBe("13101");
   });
 
-  it("writes dates in ISO 8601, a day without its time", () => {
-    expect(cellText(new Date(Date.UTC(2024, 0, 31)))).toBe("2024-01-31");
+  it("writes dates in ISO 8601, the day only for a DATE column", () => {
+    expect(cellText(new Date(Date.UTC(2024, 0, 31)), true, undefined, true)).toBe("2024-01-31");
+    expect(cellText(new Date(Date.UTC(2024, 0, 31)))).toBe("2024-01-31T00:00:00Z");
     expect(cellText(new Date(Date.UTC(2024, 0, 31, 9, 30)))).toBe("2024-01-31T09:30:00Z");
+  });
+
+  it("writes a date JavaScript cannot hold without throwing", () => {
+    expect(cellText(new Date(NaN))).toBe("Invalid Date");
   });
 });
 
@@ -84,9 +89,15 @@ it("queries from the first row again unless it is fetching the next batch", () =
   table.offset = 200;
   expect(String(table.query([]))).not.toMatch(/OFFSET 200/);
   expect(table.offset).toBe(0);
+  // A selection while a batch is loading: its rows replace the ones shown
   table.isPending = true;
   table.offset = 100;
-  expect(String(table.query([]))).toMatch(/OFFSET 100/);
+  expect(String(table.query([]))).not.toMatch(/OFFSET 100/);
+  expect(table.isPending).toBe(false);
+  const sent: string[] = [];
+  table.requestQuery = ((q: unknown) => sent.push(String(q))) as never;
+  table.requestData(100);
+  expect(sent[0]).toMatch(/OFFSET 100/);
 });
 
 it("writes numbers in the locale it is given", () => {
@@ -95,6 +106,13 @@ it("writes numbers in the locale it is given", () => {
   queriaTable({ connect: (c) => clients.push(c) }, { from: "t" }, "de-DE");
   const format = (clients[0] as unknown as { format: Record<string, (v: unknown) => unknown> }).format;
   expect(format.population(1234567)).toBe("1.234.567");
+});
+
+it("writes numbers in the browser's locale when the lang is not a language tag", () => {
+  const clients: MosaicClient[] = [];
+  queriaTable({ connect: (c) => clients.push(c) }, { from: "t" }, "ja_JP");
+  const format = (clients[0] as unknown as { format: Record<string, (v: unknown) => unknown> }).format;
+  expect(format.population(1234567)).toBe((1234567).toLocaleString());
 });
 
 it("keeps its rows and stops loading on scroll when a query fails", () => {
@@ -170,4 +188,48 @@ it("sends the dates and times of tableAnswers as DuckDB gives them, and lists as
   const select = Object.keys(answers).find((sql) => sql.startsWith("SELECT"))!;
   const [row] = decodeIPC(Uint8Array.from(atob(answers[select]), (c) => c.charCodeAt(0))).toArray();
   expect(row).toEqual({ ts: new Date("2024-01-31T10:00:00Z"), day: new Date("2024-01-31T00:00:00Z"), ids: "[1,2]" });
+});
+
+it("names the types Mosaic knows, and sends dates that read as no date and booleans written as text as they are", async () => {
+  const { decodeIPC } = await import("@uwdata/mosaic-core");
+  const { tableAnswers } = await import("./table.js");
+  const columns = [
+    { name: "ts", type: "TIMESTAMP_S" },
+    { name: "day", type: "DATE" },
+    { name: "ok", type: "BOOLEAN" },
+  ];
+  const answers = tableAnswers("t", columns, [{ ts: "2024-01-31 10:00:00", day: "infinity", ok: "false" }]);
+  const read = (sql: string) => decodeIPC(Uint8Array.from(atob(answers[sql]), (c) => c.charCodeAt(0))).toArray();
+  const types = Object.keys(answers).filter((sql) => !sql.startsWith("SELECT")).map((sql) => read(sql)[0].column_type);
+  expect(types).toEqual(["TIMESTAMP", "VARCHAR", "BOOLEAN"]);
+  const select = Object.keys(answers).find((sql) => sql.startsWith("SELECT"))!;
+  expect(read(select)[0]).toEqual({ ts: new Date("2024-01-31T10:00:00Z"), day: "infinity", ok: false });
+});
+
+it("keeps the time of a TIMESTAMP at midnight and asks for more rows on a swipe up only", async () => {
+  const { Coordinator } = await import("@uwdata/mosaic-core");
+  const { replayConnector } = await import("./connector.js");
+  const { tableAnswers } = await import("./table.js");
+  const columns = [{ name: "at", type: "TIMESTAMP" }];
+  const rows = Array.from({ length: 10 }, () => ({ at: "2024-01-31 00:00:00" }));
+  const asked: string[] = [];
+  const connector = replayConnector(tableAnswers("t", columns, rows, { rowBatch: 10 }), {
+    fallback: { query: async ({ sql }: { sql: string }) => (asked.push(sql), new Promise(() => {})) } as never,
+  });
+  const el = queriaTable(new Coordinator(connector, { logger: null }), { from: "t", columns: ["at"], rowBatch: 10 });
+  for (let i = 0; i < 50 && el.querySelectorAll("tbody tr").length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  const td = el.querySelector("tbody td") as HTMLElement;
+  expect(td.textContent || td.innerText).toBe("2024-01-31T00:00:00Z");
+  const touch = (type: string, clientY: number) => {
+    const event = new Event(type);
+    Object.defineProperty(event, "touches", { value: [{ clientY }] });
+    el.dispatchEvent(event);
+  };
+  touch("touchstart", 100);
+  touch("touchmove", 150);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(asked).toEqual([]);
+  touch("touchmove", 50);
+  for (let i = 0; i < 50 && asked.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  expect(asked.some((sql) => /OFFSET 10/.test(sql))).toBe(true);
 });

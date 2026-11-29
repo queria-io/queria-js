@@ -2,7 +2,7 @@
 import type { Connector, Param, Selection } from "@uwdata/mosaic-core";
 import type { Connection } from "../client.js";
 import { fontOf, toneOf, type Tone } from "../render/chart.js";
-import { queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
+import { bytesOf, queriaConnector, recordingConnector, replayConnector, sameVersions, versionsOf, type Recorded } from "./connector.js";
 import type { ComputeData, ComputeFn } from "./compute.js";
 import type { SearchFn } from "../mosaic-map/map.js";
 import { hashOf, usedData } from "./theme.js";
@@ -205,7 +205,12 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
     params: drawn.params,
     settled: drawn.settled,
     recorded: async () => ({ versions: await versions(), answers: { ...recorder?.answers } }),
-    query: async (sql) => (await drawn.coordinator.query(sql)).toArray() as Record<string, unknown>[],
+    // Sent past the recorder: a query of the page's own, such as a row count, is not part of the document's record.
+    query: async (sql) => {
+      const { tableFromIPC } = await import("@uwdata/flechette");
+      const res = await (base.query as (r: { type: string; sql: string }) => Promise<unknown>)({ type: "arrow", sql });
+      return tableFromIPC(bytesOf(res), { useDate: true }).toArray() as Record<string, unknown>[];
+    },
     finalize: () => {
       drawn.finalize();
       // Another document may have been drawn into the element since: leave it there.

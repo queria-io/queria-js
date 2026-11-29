@@ -26,7 +26,7 @@ export const base64 = (bytes: Uint8Array): string => {
 };
 const unbase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-const bytesOf = (res: unknown): Uint8Array => {
+export const bytesOf = (res: unknown): Uint8Array => {
   if (res instanceof Uint8Array) return res;
   if (res instanceof ArrayBuffer) return new Uint8Array(res);
   throw new Error("The connector returned no Arrow IPC bytes");

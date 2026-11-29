@@ -31,18 +31,20 @@ const numberText = (v: number, grouping: boolean, locale: string | undefined): s
     : v.toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: grouping });
 };
 
-// A date at midnight UTC as its day, other times in ISO 8601.
-const dateText = (d: Date): string => {
+// A date in ISO 8601: the day only for a DATE column, the time too for the others. A date JavaScript cannot hold
+// (DuckDB's infinity, or a year past 275760) has no ISO text, and toISOString would throw.
+const dateText = (d: Date, day: boolean): string => {
+  if (Number.isNaN(d.getTime())) return String(d);
   const iso = d.toISOString();
-  return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso.replace(".000Z", "Z");
+  return day ? iso.slice(0, 10) : iso.replace(".000Z", "Z");
 };
 
 /**
  * A cell's text: numbers with every digit and with digit grouping, dates in ISO 8601, objects as JSON, NULL as empty.
  * Integers under 10,000 are not grouped, so years read as written; pass grouping false for a column of codes
- * (see isCodeColumn).
+ * (see isCodeColumn). Pass day true for a DATE column, whose dates are written without their time.
  */
-export const cellText = (v: unknown, grouping = true, locale?: string): string =>
+export const cellText = (v: unknown, grouping = true, locale?: string, day = false): string =>
   v === null || v === undefined
     ? ""
     : typeof v === "number"
@@ -50,7 +52,7 @@ export const cellText = (v: unknown, grouping = true, locale?: string): string =
       : typeof v === "bigint"
         ? v.toLocaleString(locale, { useGrouping: grouping && (v >= 10000n || v <= -10000n) })
         : v instanceof Date
-          ? dateText(v)
+          ? dateText(v, day)
           : typeof v === "object" ? JSON.stringify(v, bigintSafe) : String(v);
 
 /** Whether a value is a web address that a cell shows as a link: http or https, with no spaces. */
@@ -64,11 +66,12 @@ export type TableOptions = NonNullable<ConstructorParameters<typeof Table>[0]>;
 
 type Format = (v: unknown) => string | HTMLElement;
 
-const cellOf = (column: string, locale: string | undefined): Format => {
+const cellOf = (column: string, locale: string | undefined, sqlType = ""): Format => {
   const grouping = !isCodeColumn(column);
+  const day = /^DATE$/i.test(sqlType.trim());
   return (v) => {
     if (isLink(v)) return link(v);
-    const text = cellText(v, grouping, locale);
+    const text = cellText(v, grouping, locale, day);
     // Mosaic sets a string with innerText, which turns line breaks into <br>. Text and JSON go in a span instead, so
     // they stay on one line, and its title shows the whole value where the cell ends it with an ellipsis.
     return typeof v === "string" || (typeof v === "object" && !(v instanceof Date))
@@ -94,17 +97,50 @@ const formatOf = (own: TableOptions["format"], locale: string | undefined): Reco
 // Mosaic's table queries from the offset it last scrolled to, also when a selection or a param asks for the rows
 // again, and then shows that batch as the first rows. A query that is not the next batch starts from the first row.
 class QueriaTableInput extends Table {
+  constructor(
+    options: TableOptions,
+    private readonly own: TableOptions["format"],
+    private readonly locale: string | undefined,
+  ) {
+    super({ ...options, format: formatOf(own, locale) });
+  }
+
+  // Mosaic's formats know a column only by its name. A DATE column writes its dates without the time; a TIMESTAMP
+  // column keeps the time, also at midnight.
+  override async prepare(): Promise<void> {
+    await super.prepare();
+    const formats = this.formats as Format[];
+    this.formats = this.schema.map((s: { column: string; sqlType?: string }, i: number) =>
+      typeof this.own?.[s.column] === "function" ? formats[i] : cellOf(s.column, this.locale, s.sqlType),
+    );
+  }
+
+  // Set while the table itself asks for the next batch. Any other query (a selection, a param or a sort asking for the
+  // rows again) starts from the first row, and its rows replace the ones shown, also when a batch is still loading.
+  private paging = false;
+
   override query(filter?: Parameters<Table["query"]>[0]): ReturnType<Table["query"]> {
-    if (!this.isPending) this.offset = 0;
+    if (!this.paging) {
+      this.offset = 0;
+      this.isPending = false;
+    }
     return super.query(filter);
   }
 
   // The first rows are fetched without the next batch, so a table answered from a record (tableAnswers) starts no
   // database until it is scrolled or sorted.
   override requestData(offset = 0): void {
-    if (offset > 0) return super.requestData(offset);
-    this.offset = 0;
-    this.requestQuery(this.query(this.filterBy?.predicate(this)));
+    if (offset === 0) {
+      this.offset = 0;
+      this.requestQuery(this.query(this.filterBy?.predicate(this)));
+      return;
+    }
+    this.paging = true;
+    try {
+      super.requestData(offset);
+    } finally {
+      this.paging = false;
+    }
   }
 
   // Rows that do not fill the table give no scroll to load more on, such as a short record (tableAnswers with a
@@ -117,25 +153,40 @@ class QueriaTableInput extends Table {
       if (!this.loadMore) return;
       el.removeEventListener("wheel", this.loadMore);
       el.removeEventListener("touchmove", this.loadMore);
+      el.removeEventListener("touchstart", this.touchStart);
       this.loadMore = undefined;
     };
     stop();
     if (!this.loaded && el.scrollHeight <= el.clientHeight) {
       this.loadMore = (event: Event) => {
-        // A wheel up or sideways asks for no more rows
+        // A wheel down, or a finger moving up, asks for the rows below. Other directions ask for nothing.
         if (event instanceof WheelEvent && event.deltaY <= 0) return;
+        if (event.type === "touchmove" && !this.swipedUp(event as TouchEvent)) return;
         stop();
+        // The table was hidden or not yet on the page when the rows came, and now has a scroll: the scroll loads more
+        if (el.scrollHeight > el.clientHeight) return;
         if (this.loaded || this.isPending) return;
         this.isPending = true;
         this.requestData(this.offset + this.limit);
       };
       el.addEventListener("wheel", this.loadMore, { passive: true });
+      el.addEventListener("touchstart", this.touchStart, { passive: true });
       el.addEventListener("touchmove", this.loadMore, { passive: true });
     }
     return this;
   }
 
   private loadMore: ((event: Event) => void) | undefined;
+
+  // Where the finger first touched, to tell a swipe up from a swipe down.
+  private touchY: number | undefined;
+  private readonly touchStart = (event: TouchEvent): void => {
+    this.touchY = event.touches[0]?.clientY;
+  };
+  private swipedUp(event: TouchEvent): boolean {
+    const y = event.touches[0]?.clientY;
+    return this.touchY !== undefined && y !== undefined && y < this.touchY;
+  }
 
   // A query that fails, such as a sort that a record without a fallback cannot answer, keeps the rows shown and stops
   // loading more on scroll until the rows are asked for again.
@@ -157,18 +208,29 @@ const STYLE = `
 .queria-table td:empty::after{content:var(--queria-table-null,"");color:${muted}}
 .queria-table a{color:var(--queria-table-link,LinkText)}`;
 
+// A locale Intl takes, or undefined for the browser's: a lang such as "ja_JP" is not a language tag, and Intl throws on it.
+const validLocale = (locale: string | undefined): string | undefined => {
+  if (!locale) return undefined;
+  try {
+    return Intl.NumberFormat.supportedLocalesOf(locale).length > 0 ? locale : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Mosaic's table input ({"input": "table", "from", ...}) with Queria's look. Numbers keep every decimal digit and are
  * grouped from 10,000, except in columns named as codes, IDs or dates (isCodeColumn); http and https addresses are
  * links. The colors follow the page; --queria-table-border, --queria-table-muted, --queria-table-header-background,
  * --queria-table-stripe and --queria-table-link change them, --queria-table-font the font, --queria-table-null the
  * text of NULL (a CSS string, empty by default) and --queria-table-cell-width the widest a cell gets (24em). Numbers
- * are written in `locale`, the browser's by default.
+ * are written in the locale `lang` names, the browser's by default or when Intl does not take it.
  */
-export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, options: TableOptions, locale?: string): HTMLElement => {
+export const queriaTable = (coordinator: { connect(c: MosaicClient): unknown }, options: TableOptions, lang?: string): HTMLElement => {
+  const locale = validLocale(lang);
   const element = Object.assign(document.createElement("div"), { className: "queria-table" });
   element.append(Object.assign(document.createElement("style"), { textContent: STYLE }));
-  coordinator.connect(new QueriaTableInput({ ...options, format: formatOf(options.format, locale), element }));
+  coordinator.connect(new QueriaTableInput({ ...options, element }, options.format, locale));
   return element;
 };
 
@@ -195,6 +257,21 @@ const dateValue = (v: unknown): Date => {
   return new Date(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text.replace(" ", "T")}Z` : text);
 };
 
+const isDateType = (type: DataType): boolean => type.typeId === dateDay().typeId || type.typeId === timestamp().typeId;
+
+// The DuckDB type of an Arrow type sent: Mosaic reads the type of the column from it, and fails on types it does not
+// know (TIMESTAMP_S, UHUGEINT), so the answer names the type the values are sent as.
+const sqlTypeOf = (type: DataType): string =>
+  type.typeId === float64().typeId
+    ? "DOUBLE"
+    : type.typeId === bool().typeId
+      ? "BOOLEAN"
+      : type.typeId === dateDay().typeId
+        ? "DATE"
+        : type.typeId === timestamp().typeId
+          ? "TIMESTAMP"
+          : "VARCHAR";
+
 const arrowValue = (type: DataType, v: unknown): unknown =>
   v === null || v === undefined
     ? null
@@ -202,9 +279,11 @@ const arrowValue = (type: DataType, v: unknown): unknown =>
       ? typeof v === "object" ? JSON.stringify(v, bigintSafe) : String(v)
       : type.typeId === float64().typeId
         ? Number(v)
-        : type.typeId === dateDay().typeId || type.typeId === timestamp().typeId
-          ? dateValue(v)
-          : v;
+        : type.typeId === bool().typeId
+          ? typeof v === "string" ? /^true$/i.test(v) : Boolean(v)
+          : isDateType(type)
+            ? dateValue(v)
+            : v;
 
 const ipc = (columns: Record<string, unknown[]>, types: Record<string, DataType>): string =>
   base64(tableToIPC(tableFromArrays(columns, { types }), { format: "stream" }) ?? new Uint8Array());
@@ -222,13 +301,20 @@ export const tableAnswers = (
   rows: readonly Record<string, unknown>[],
   { rowBatch = 100 }: { rowBatch?: number } = {},
 ): Answers => {
-  const types = Object.fromEntries(columns.map((c) => [c.name, arrowType(c.type)]));
+  const first = rows.slice(0, rowBatch);
+  // A date column with a value that reads as no date (DuckDB's infinity) is sent as text, not as 1970-01-01
+  const typeOf = (c: { name: string; type: string }): DataType => {
+    const type = arrowType(c.type);
+    if (!isDateType(type)) return type;
+    const valid = first.every((r) => r[c.name] === null || r[c.name] === undefined || !Number.isNaN(dateValue(r[c.name]).getTime()));
+    return valid ? type : utf8();
+  };
+  const types = Object.fromEntries(columns.map((c) => [c.name, typeOf(c)]));
   const describe = (c: { name: string; type: string }) => [
     // The query Mosaic sends for the type of one column (queryFieldInfo)
     String(Query.describe(Query.from({ source: from }).select({ column: c.name }, {}).groupby([]))),
-    ipc({ column_name: [c.name], column_type: [c.type], null: ["YES"] }, { column_name: utf8(), column_type: utf8(), null: utf8() }),
+    ipc({ column_name: [c.name], column_type: [sqlTypeOf(types[c.name])], null: ["YES"] }, { column_name: utf8(), column_type: utf8(), null: utf8() }),
   ];
-  const first = rows.slice(0, rowBatch);
   const select = Query.from(from).select(columns.map((c) => c.name)).where([]).orderby([]).limit(rowBatch).offset(0);
   const data = ipc(
     Object.fromEntries(columns.map((c) => [c.name, first.map((r) => arrowValue(types[c.name], r[c.name]))])),
