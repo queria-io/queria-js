@@ -7,7 +7,7 @@ import { hashOf, usedData } from "./theme.js";
 
 type Spec = Record<string, unknown>;
 
-/** Where a block sits on the 12 columns of a dashboard, in columns and rows of 64px. */
+/** Where a block sits on the 12 columns of the grid layout, in columns and rows of 64px. */
 export type Place = { x: number; y: number; w: number; h: number };
 
 type BlockBase = { id: string; title?: string; tab?: string; place?: Place };
@@ -20,9 +20,8 @@ export type DocBlock = BlockBase &
 export type Doc = {
   version?: 3;
   title?: string;
-  view?: "report" | "dashboard" | "map";
-  /** The id of the block drawn large in the map view */
-  main?: string;
+  /** flow: blocks in reading order; grid: on 12 columns by `place` */
+  layout?: "flow" | "grid";
   tabs?: { id: string; title: string }[];
   data?: Record<string, { type: "table"; query: string } & Spec>;
   params?: Record<string, unknown>;
@@ -58,7 +57,7 @@ export type RenderedDoc = {
   finalize: () => void;
 };
 
-/** Rows of a dashboard, in pixels */
+/** Rows of the grid layout, in pixels */
 export const ROW_HEIGHT = 64;
 const GAP = 12;
 
@@ -89,7 +88,7 @@ const frame = (block: DocBlock, text: RenderDocOptions["text"]): { box: HTMLDivE
   return { box, body };
 };
 
-/** A spec sized to its slot: a plot or a map without a size takes the slot's width and, on a dashboard, its height. */
+/** A spec sized to its slot: a plot or a map without a size takes the slot's width and, on the grid, its height. */
 const sized = (spec: Spec, width: number, height: number | null): Spec => {
   if (Array.isArray(spec.plot) || Array.isArray(spec.map) || spec.input === "table")
     return {
@@ -100,12 +99,10 @@ const sized = (spec: Spec, width: number, height: number | null): Spec => {
   return spec;
 };
 
-/**
- * Lay out the blocks: in reading order for a report, on the 12-column grid for a dashboard, and with the main block
- * first and large for a map. Tabs show the blocks of one tab at a time.
- */
+/** Lay out the blocks: in reading order (flow) or on 12 columns (grid). Tabs show the blocks of one tab at a time. */
 const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
-  const root = div("display:flex;flex-direction:column;gap:16px", `queria-doc queria-doc-${doc.view ?? "report"}`);
+  const grid = doc.layout === "grid";
+  const root = div("display:flex;flex-direction:column;gap:16px", `queria-doc queria-doc-${grid ? "grid" : "flow"}`);
   el.replaceChildren(root);
   const frames = doc.blocks.map((b) => ({ block: b, ...frame(b, text) }));
   const tabs = doc.tabs ?? [];
@@ -113,10 +110,9 @@ const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
   const pane = (tab: string | undefined): HTMLDivElement => {
     let p = panes.get(tab);
     if (!p) {
-      p =
-        doc.view === "dashboard"
-          ? div(`display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:${ROW_HEIGHT}px;gap:${GAP}px`)
-          : div("display:flex;flex-direction:column;gap:24px");
+      p = grid
+        ? div(`display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:${ROW_HEIGHT}px;gap:${GAP}px`)
+        : div("display:flex;flex-direction:column;gap:24px");
       panes.set(tab, p);
       root.append(p);
     }
@@ -126,7 +122,7 @@ const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
     const bar = div("display:flex;gap:4px;border-bottom:1px solid currentColor", "queria-tabs");
     root.prepend(bar);
     const show = (id: string) => {
-      panes.forEach((p, tab) => (p.style.display = tab === undefined || tab === id ? (doc.view === "dashboard" ? "grid" : "flex") : "none"));
+      panes.forEach((p, tab) => (p.style.display = tab === undefined || tab === id ? (grid ? "grid" : "flex") : "none"));
       [...bar.children].forEach((b) => b.setAttribute("aria-selected", String((b as HTMLElement).dataset.tab === id)));
     };
     tabs.forEach((t) => {
@@ -139,10 +135,9 @@ const layout = (el: HTMLElement, doc: Doc, text: RenderDocOptions["text"]) => {
     tabs.forEach((t) => pane(t.id));
     queueMicrotask(() => show(tabs[0].id));
   }
-  const ordered = doc.view === "map" && doc.main ? [...frames.filter((f) => f.block.id === doc.main), ...frames.filter((f) => f.block.id !== doc.main)] : frames;
-  ordered.forEach(({ block, box }) => {
+  frames.forEach(({ block, box }) => {
     const p = pane(tabs.length > 0 ? (block.tab ?? tabs[0].id) : undefined);
-    if (doc.view === "dashboard" && block.place) {
+    if (grid && block.place) {
       const { x, y, w, h } = block.place;
       box.style.gridColumn = `${x + 1} / span ${w}`;
       box.style.gridRow = `${y + 1} / span ${h}`;
@@ -172,7 +167,7 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
   const connector = options.record ? recordingConnector(base) : base;
   const { drawSpecs } = await import("./render.js");
   const targets = specs.map(({ block, body }) => {
-    const height = doc.view === "dashboard" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
+    const height = doc.layout === "grid" && block.place ? block.place.h * ROW_HEIGHT + (block.place.h - 1) * GAP - (block.title ? 32 : 0) : null;
     return { el: body, spec: sized(block.spec, body.clientWidth, height) };
   });
   const drawn = await drawSpecs(targets, data, doc.params ?? {}, { connector, schema, tone, font, locale, cooperativeGestures: options.cooperativeGestures });

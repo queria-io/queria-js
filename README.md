@@ -16,7 +16,7 @@ Declare every dataset the SQL reads by its fully qualified name (`handle/name`).
 import { connect, renderDoc } from "queria";
 
 await renderDoc(el, {
-  view: "report",
+  layout: "flow",
   data: { lp: { type: "table", query: "SELECT city_code, use_category, current_price FROM reinfolib.main.mart_land_prices WHERE year = 2026" } },
   params: { cat: { select: "intersect" }, filter: { select: "crossfilter", include: ["$cat"] } },
   blocks: [
@@ -38,7 +38,7 @@ await renderDoc(el, {
 - `"ja-compact"` in a tick format writes 1.3万 and 2.5億; `"compact"` and `"percent"` follow the page's language.
 - `map` lists layers and interactors as a plot does: `area` colors areas by code (`area` is `prefecture`, `city` or `small_area`), `dot` places points by `lng` and `lat`, and `geo` draws a column of GeoJSON text. `fill` is a column or one aggregate such as `{"median": "price"}`. A value keeps its color while the rows are filtered. `{"select": "toggle", "as": "$name"}` selects the area or point clicked. Point layers of more than 20,000 rows are drawn with deck.gl (install `@deck.gl/core`, `@deck.gl/layers` and `@deck.gl/mapbox`), and layers of more than 200,000 are counted in a grid until the map is zoomed in.
 - Mosaic's `table` input is drawn as Queria's table.
-- `view: "dashboard"` places blocks on 12 columns by `place` (`x`, `y`, `w`, `h`, rows of 64px); `view: "map"` draws the `main` block first. Text blocks show their Markdown as plain text unless `text` draws it.
+- `layout: "flow"` stacks the blocks; `layout: "grid"` places them on 12 columns by `place` (`x`, `y`, `w`, `h`, rows of 64px). Text blocks show their Markdown as plain text unless `text` draws it.
 - `renderSpec(el, spec, options)` draws one spec with its own `data` and `params`. In HTML, `<queria-doc datasets="..." src="doc.json">`; in React, `<Doc doc={doc} />`.
 
 ### Recorded answers
