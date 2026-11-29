@@ -2,8 +2,9 @@
 // plot's SVG on a solid background, with the sources under it.
 import type { Dataset } from "../client.js";
 import { TONES, type Tone } from "../render/chart.js";
-import { svgPng, withFooter } from "../render/export.js";
+import { sizeOf, svgPng, withFooter } from "../render/export.js";
 import { renderSpec, type RenderDocOptions } from "./doc.js";
+import { mapSvg } from "../mosaic-map/image.js";
 
 export type SpecImageOptions = Pick<RenderDocOptions, "connection" | "recorded" | "connector" | "locale"> & {
   /** Width and height of the plot in CSS pixels, padding and sources line left out. 552 × 231 by default, which with them makes a 600 × 315 card. */
@@ -21,21 +22,29 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 /**
  * Draw a spec with a plot as an SVG image. Its queries are answered from `recorded` when they have one, so a recorded
- * spec needs no DuckDB. Maps are not drawn. In Node, set up a DOM first (globalThis.document and window, such as
- * jsdom's): Plot draws with it.
+ * spec needs no DuckDB. A spec of a map is drawn as the map with its legend, in browsers only. In Node, set up a DOM
+ * first (globalThis.document and window, such as jsdom's): Plot draws with it.
  */
 export const specSvg = async (spec: Record<string, unknown>, { width = 552, height = 231, theme = "light", font = "system-ui, sans-serif", sources = [], ...options }: SpecImageOptions = {}): Promise<string> => {
   const el = document.createElement("div");
   el.style.cssText = `position:absolute;left:-10000px;top:0;width:${width}px;color:${TONES[theme].fg};font-family:${font}`;
   if (options.locale) el.lang = options.locale;
   document.body.append(el);
-  const sized = Array.isArray(spec.plot) ? { width, height, ...spec } : spec;
+  const map = Array.isArray(spec.map);
+  const sized = Array.isArray(spec.plot) ? { width, height, ...spec } : map ? { height, ...spec } : spec;
   const doc = await renderSpec(el, sized, { ...options, theme }).catch((e: unknown) => {
     el.remove();
     throw e;
   });
   try {
     await doc.settled();
+    const mapEl = map ? el.querySelector<HTMLElement>(".queria-map") : null;
+    const drawn = mapEl ? await mapSvg(mapEl) : null;
+    if (drawn !== null) {
+      const [w, h] = sizeOf(drawn).map((n) => n + PADDING * 2);
+      const svg = `<svg xmlns="${SVG_NS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="${BACKGROUND[theme]}"/>${drawn.replace("<svg ", `<svg x="${PADDING}" y="${PADDING}" `)}</svg>`;
+      return sources.length > 0 ? withFooter(svg, sources, theme, font) : svg;
+    }
     // The plot's own SVG is the largest; legends are SVGs of their own.
     const svgs = [...el.querySelectorAll("svg")].filter((s) => s.parentElement?.closest("svg") === null);
     const plot = svgs.sort((a, b) => Number(b.getAttribute("width")) * Number(b.getAttribute("height")) - Number(a.getAttribute("width")) * Number(a.getAttribute("height")))[0];

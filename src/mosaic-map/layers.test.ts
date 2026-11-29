@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areaCode, areaRows, boundsOf, colorScale, geometriesBounds, geometriesOf, geometryFeatures, geometryParts, layerKind, legendOf, pointFeatures } from "./data-map.js";
+import { areaCode, areaRows, boundsOf, colorScale, geometriesBounds, geometriesOf, geometryFeatures, geometryParts, layerKind, legendOf, pointFeatures } from "./layers.js";
 import { DIVERGING, OTHER, RAMP, SERIES } from "./palette.js";
 
 describe("areaCode", () => {

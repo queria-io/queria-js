@@ -3,10 +3,11 @@ import { Coordinator, type Connector, type Param, type Selection } from "@uwdata
 import { astToDOM, parseSpec } from "@uwdata/mosaic-spec";
 import { createAPIContext } from "@uwdata/vgplot";
 import type { Tone } from "../render/chart.js";
-import { queriaMap, type MapContext, type MapOptions } from "./map.js";
+import { queriaMap, type MapContext, type MapOptions, type SearchFn } from "../mosaic-map/map.js";
 import { queriaTable, type TableInputOptions } from "./table.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
+import { setValues, splitValues } from "./selection-value.js";
 
 type Spec = Record<string, unknown>;
 
@@ -21,8 +22,8 @@ export type DrawOptions = {
   font: string;
   locale?: string;
   cooperativeGestures?: boolean;
-  /** The functions data of type "compute" name */
-  functions?: Readonly<Record<string, ComputeFn>>;
+  /** The functions data of type "compute" and the maps' search boxes name */
+  functions?: Readonly<Record<string, ComputeFn | SearchFn>>;
   /** Called before computed data first change, when the recorded answers stop matching */
   onCompute?: () => void;
 };
@@ -51,7 +52,7 @@ export const drawSpecs = async (
 ): Promise<Drawn> => {
   const coordinator = new Coordinator(options.connector, { logger: null, preagg: { schema: options.schema } });
   const active = new Map<string, Param<unknown> | Selection>();
-  const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [], pending: new Set() };
+  const ctx: MapContext = { params: active, tone: options.tone, locale: options.locale, cooperativeGestures: options.cooperativeGestures, maps: [], pending: new Set(), functions: options.functions };
   const api = createAPIContext({
     coordinator,
     extensions: {
@@ -65,8 +66,9 @@ export const drawSpecs = async (
   const computed = Object.entries(used).filter((e): e is [string, ComputeData] => isCompute(e[1]));
   const tables = Object.fromEntries(Object.entries(used).filter(([, d]) => !isCompute(d)).map(([name, d]) => [name, { replace: true, ...d }]));
   const compute = async (name: string, d: ComputeData, value: (param: string) => unknown): Promise<void> => {
-    const fn = options.functions?.[d.fn];
-    if (!fn) throw new Error(`No function "${d.fn}" for the data "${name}"`);
+    const found = options.functions?.[d.fn];
+    const fn = found && "columns" in found ? found : undefined;
+    if (!fn) throw new Error(`No function "${d.fn}" with "columns" for the data "${name}"`);
     const args = argValues(d.args, value);
     // Until every arg has a value, the table is there with no rows.
     const rows = Object.values(args).some((v) => v === null || v === undefined)
@@ -76,8 +78,10 @@ export const drawSpecs = async (
   };
   // The tables are there before Mosaic makes the data that read them.
   for (const [name, d] of computed) await compute(name, d, (p) => declaredValue(params, p));
-  const ast = parseSpec({ data: tables, params, vconcat: specs } as never, { inputs: INPUTS } as never);
+  const { params: declared, values } = splitValues(params);
+  const ast = parseSpec({ data: tables, params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
   const { element } = await astToDOM(ast, { api, params: active } as never);
+  setValues(active, values);
   // A change of an arg computes the table again, makes the data that read it again, and queries every view again.
   // Params set together, such as the longitude and latitude of a click, compute once.
   let changed = false;
