@@ -19,6 +19,7 @@ import { keptSlider } from "./slider.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
+import { fitPlots } from "./fit.js";
 
 type Spec = Record<string, unknown>;
 
@@ -156,6 +157,7 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
     // Params already made are kept: Mosaic makes only the ones it has not.
     const ast = parseSpec({ params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
     const { element } = await astToDOM(ast, { api, params: active } as never);
+    fitPlots(element);
     fresh.forEach(([name]) => made.add(name));
     if (first) setValues(active, values);
     first = false;
