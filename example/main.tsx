@@ -20,7 +20,7 @@ const doc: DocValue = {
 };
 
 createRoot(document.getElementById("root")!).render(
-  <QueriaProvider datasets={["queria/e_stat"]} apiUrl="">
+  <QueriaProvider datasets={["queria/e_stat"]}>
     <Doc doc={{ version: 3, layout: "flow", data: { pop: { type: "table", query: sql } }, blocks: [{ id: "t", type: "spec", spec: { input: "table", from: "pop", height: 300 } }] }} />
     <Doc doc={doc} />
   </QueriaProvider>,
