@@ -25,12 +25,16 @@ export const cornerRect = (area: Rect, size: { width: number; height: number }, 
 const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const inside = (r: Rect, p: Point): boolean => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
 
+/** Whether a legend of the given size fits in the area with room kept around it */
+const fits = (area: Rect, size: { width: number; height: number }): boolean =>
+  size.width + INSET * 2 <= area.right - area.left && size.height + INSET * 2 <= area.bottom - area.top;
+
 /**
  * The first corner of the area where a legend of the given size covers no mark, or null when it does not fit in the
  * area or covers marks in every corner.
  */
 export const emptyCorner = (area: Rect, size: { width: number; height: number }, boxes: readonly Rect[], points: readonly Point[]): Corner | null => {
-  if (size.width + INSET * 2 > area.right - area.left || size.height + INSET * 2 > area.bottom - area.top) return null;
+  if (!fits(area, size)) return null;
   return CORNERS.find((c) => {
     const r = cornerRect(area, size, c);
     return !boxes.some((b) => overlaps(r, b)) && !points.some((p) => inside(r, p));
@@ -40,16 +44,24 @@ export const emptyCorner = (area: Rect, size: { width: number; height: number },
 /** Plot's marks, without the axes, the grid and the frame */
 const MARKS = "g[aria-label]:not([aria-label*='axis']):not([aria-label*='grid']):not([aria-label='frame'])";
 
+/** The window of the figure's document, whose classes and styles the figure's elements have */
+type View = Window & typeof globalThis;
+
 const rectOf = (r: DOMRect): Rect => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 
-/** Where the marks of a figure are drawn: the boxes of its shapes and areas, and points along its lines */
-const marksOf = (svg: SVGSVGElement): { boxes: Rect[]; points: Point[] } => {
+/**
+ * Where the marks of a figure are drawn near the given rectangles: the boxes of its shapes and areas, and points along
+ * its lines. Marks away from all of them are left out, so a line is read point by point only where a legend could go.
+ */
+const marksOf = (svg: SVGSVGElement, view: View, near: readonly Rect[]): { boxes: Rect[]; points: Point[] } => {
   const boxes: Rect[] = [];
   const points: Point[] = [];
   svg.querySelectorAll<SVGGraphicsElement>(`${MARKS} *`).forEach((el) => {
-    if (el instanceof SVGGElement) return;
+    if (el instanceof view.SVGGElement) return;
+    const box = rectOf(el.getBoundingClientRect());
+    if (!near.some((r) => overlaps(r, box))) return;
     // A filled path (an area) covers its box; a line covers the points along it.
-    if (el instanceof SVGPathElement && getComputedStyle(el).fill === "none") {
+    if (el instanceof view.SVGPathElement && view.getComputedStyle(el).fill === "none") {
       const ctm = el.getScreenCTM();
       if (!ctm) return;
       const length = el.getTotalLength();
@@ -59,7 +71,7 @@ const marksOf = (svg: SVGSVGElement): { boxes: Rect[]; points: Point[] } => {
       }
       return;
     }
-    boxes.push(rectOf(el.getBoundingClientRect()));
+    boxes.push(box);
   });
   return { boxes, points };
 };
@@ -71,17 +83,16 @@ type MosaicPlot = {
   legends?: readonly { legend: { element: HTMLElement } }[];
 };
 
-/** Put the legends of a drawn plot over an empty corner of its plotting area, or above the figure. */
-const placeLegends = (plot: MosaicPlot): void => {
-  const svg = plot.element.querySelector<SVGSVGElement>(":scope > svg");
-  const legends = (plot.legends ?? []).map(({ legend }) => legend.element).filter((el) => el.parentElement === plot.element);
-  if (!svg?.isConnected || legends.length === 0) return;
+const OVER = "position:absolute;display:flex;flex-direction:column;gap:2px;pointer-events:none";
+const ABOVE = "display:flex;flex-direction:column;gap:2px;order:-1";
+
+/** The observer that places the legends again when the figure changes size, for each plot */
+const watching = new WeakMap<MosaicPlot, ResizeObserver>();
+
+/** Place the box of legends over an empty corner of the figure's plotting area, or above the figure. */
+const layout = (plot: MosaicPlot, svg: SVGSVGElement, view: View, box: HTMLElement): void => {
   // The legends are measured stacked in a box as wide as the plotting area, outside the flow of the figure.
-  const box = document.createElement("div");
-  box.style.cssText = "position:absolute;display:flex;flex-direction:column;gap:2px;pointer-events:none";
-  legends.forEach((el) => (el.style.pointerEvents = "auto"));
-  box.append(...legends);
-  plot.element.append(box);
+  box.style.cssText = OVER;
   const figure = svg.getBoundingClientRect();
   const scale = Number(svg.getAttribute("width") ?? figure.width) / (figure.width || 1);
   const margin = (name: string, fallback: number): number => Number(plot.getAttribute(name) ?? fallback) / scale;
@@ -92,17 +103,54 @@ const placeLegends = (plot: MosaicPlot): void => {
     bottom: figure.bottom - margin("marginBottom", 30),
   };
   box.style.maxWidth = `${Math.max(0, area.right - area.left - INSET * 2)}px`;
-  const size = box.getBoundingClientRect();
-  const { boxes, points } = marksOf(svg);
-  const corner = emptyCorner(area, size, boxes, points);
+  // A legend that cannot wrap (a ramp) runs past the box's max-width: take the width of what is drawn.
+  const measured = box.getBoundingClientRect();
+  const size = { width: Math.max(measured.width, box.scrollWidth), height: Math.max(measured.height, box.scrollHeight) };
+  // Marks are read only when the legends fit at all: a figure with no size (hidden, or a DOM without layout) has none.
+  let corner: Corner | null = null;
+  if (fits(area, size)) {
+    const { boxes, points } = marksOf(svg, view, CORNERS.map((c) => cornerRect(area, size, c)));
+    corner = emptyCorner(area, size, boxes, points);
+  }
   if (corner === null) {
-    box.style.cssText = "display:flex;flex-direction:column;gap:2px;order:-1";
+    box.style.cssText = ABOVE;
     return;
   }
   const at = cornerRect(area, size, corner);
   const parent = plot.element.getBoundingClientRect();
   box.style.left = `${at.left - parent.left}px`;
   box.style.top = `${at.top - parent.top}px`;
+};
+
+/** Put the legends of a drawn plot over an empty corner of its plotting area, or above the figure. */
+const placeLegends = (plot: MosaicPlot): void => {
+  watching.get(plot)?.disconnect();
+  watching.delete(plot);
+  const svg = plot.element.querySelector<SVGSVGElement>(":scope > svg");
+  const view = svg?.ownerDocument.defaultView;
+  const legends = (plot.legends ?? []).map(({ legend }) => legend.element).filter((el) => el.parentElement === plot.element);
+  if (!svg?.isConnected || !view || legends.length === 0) return;
+  const box = document.createElement("div");
+  legends.forEach((el) => (el.style.pointerEvents = "auto"));
+  box.append(...legends);
+  plot.element.append(box);
+  layout(plot, svg, view, box);
+  // The figure scales with its container (max-width: 100%) without drawing again, and has no size while it is hidden:
+  // place the legends again for its new size.
+  if (typeof view.ResizeObserver !== "function") return;
+  let last = svg.getBoundingClientRect();
+  const observer = new view.ResizeObserver(() => {
+    if (!svg.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    const now = svg.getBoundingClientRect();
+    if (now.width === last.width && now.height === last.height) return;
+    last = now;
+    layout(plot, svg, view, box);
+  });
+  observer.observe(svg);
+  watching.set(plot, observer);
 };
 
 /** Draw the legends of each plot under the element over an empty corner of the figure whenever it draws. */
