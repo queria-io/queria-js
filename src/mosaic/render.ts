@@ -21,6 +21,7 @@ import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatem
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
 import { fitPlots } from "./fit.js";
+import { orderAxes, orderSql, type OrderPart } from "./order.js";
 
 type Spec = Record<string, unknown>;
 
@@ -39,7 +40,12 @@ export type DrawOptions = {
   functions?: Readonly<Record<string, ComputeFn | SearchFn>>;
   /** Called before computed data first change, when the recorded answers stop matching */
   onCompute?: () => void;
+  /** Called when a plot cannot draw its rows */
+  onError?: (error: unknown) => void;
 };
+
+/** The rows of a query's answer */
+const rowsOf = (table: unknown): Record<string, unknown>[] => (table as { toArray(): Record<string, unknown>[] }).toArray();
 
 const frame = (): Promise<void> =>
   new Promise((done) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => done()) : setTimeout(done, 16)));
@@ -156,10 +162,14 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
     ready = making;
     // A view whose query fails shows the error; `settled` waits for the data.
     running = running.then(() => making).catch((e: unknown) => console.error(e));
+    // Axes whose marks keep the order of their rows get their values as the domain, read once the data are made.
+    // When the data cannot be read, the plot shows the error of its own query.
+    const readOrder = async (part: OrderPart) => rowsOf(await coordinator.query(orderSql(part))).map((r) => r.v);
+    const ordered = await Promise.all(specs.map((s) => orderAxes(s, readOrder).catch(() => s)));
     // Params already made are kept: Mosaic makes only the ones it has not.
-    const ast = parseSpec({ params: declared, vconcat: specs } as never, { inputs: INPUTS } as never);
+    const ast = parseSpec({ params: declared, vconcat: ordered } as never, { inputs: INPUTS } as never);
     const { element } = await astToDOM(ast, { api, params: active } as never);
-    fitPlots(element);
+    fitPlots(element, options.onError);
     fresh.forEach(([name]) => made.add(name));
     if (first) setValues(active, values);
     first = false;
