@@ -26,14 +26,32 @@ type MosaicPlot = {
   render: () => Promise<void>;
   getAttribute: (name: string) => unknown;
   setAttribute: (name: string, value: unknown, options?: { silent: boolean }) => boolean;
+  /** Resolved when the plot has drawn: Mosaic's queue waits for it before it gives the next client its rows */
+  synch?: { resolve: () => void };
 };
 
-/** Make each plot under the element widen its margins to its labels whenever it draws. */
-export const fitPlots = (root: Element): void => {
+/**
+ * Make each plot under the element widen its margins to its labels whenever it draws. A plot that cannot draw its rows
+ * (Plot throws on a channel it cannot read) shows the error in its place, instead of an empty figure.
+ */
+export const fitPlots = (root: Element, onError?: (error: unknown) => void): void => {
   root.querySelectorAll<HTMLElement & { value?: MosaicPlot }>("div.plot").forEach((el) => {
     const plot = el.value;
     if (!plot || typeof plot.render !== "function") return;
-    const render = plot.render.bind(plot);
+    const draw = plot.render.bind(plot);
+    const render = async (): Promise<void> => {
+      try {
+        await draw();
+      } catch (error) {
+        const message = document.createElement("p");
+        message.className = "queria-error";
+        message.textContent = error instanceof Error ? error.message : String(error);
+        plot.element.replaceChildren(message);
+        // Mosaic resolves this only after a draw that succeeds. Left pending, the plots after this one never draw.
+        plot.synch?.resolve();
+        onError?.(error);
+      }
+    };
     plot.render = async () => {
       await render();
       const svg = plot.element.querySelector("svg");
