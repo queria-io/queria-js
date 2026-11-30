@@ -353,7 +353,6 @@ export const geometryParts = (value: unknown): { geometry: Geometry; head: boole
 };
 
 /** The simple geometries in a value. */
-export const geometriesOf = (value: unknown): Geometry[] => geometryParts(value).map((p) => p.geometry);
 
 const parsedParts = new WeakMap<Record<string, unknown>, Map<string, ReturnType<typeof geometryParts>>>();
 
@@ -470,10 +469,6 @@ export const areaRows = (
   });
   return out;
 };
-
-/** The legend of the rows that are placed on the map. */
-export const legendOf = (layer: MapLayer, rows: Rows, index: Record<string, Bbox> | null, context: LayerContext = {}): Legend | null =>
-  layerColors(layer, rows, { ...context, bbox: index }).legend;
 
 const union = (boxes: Bbox[]): Bbox | null =>
   boxes.length === 0

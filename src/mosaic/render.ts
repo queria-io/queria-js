@@ -151,6 +151,8 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
       .catch(() => undefined)
       .then(async () => {
         for (const [name, d] of computed) await compute(name, d, setup);
+        // `as never`: the doc is checked by its JSON Schema, not by Mosaic's types. Those know neither Queria's own
+        // components (map, table, kpi, value) nor a Selection in the params map, though Mosaic takes both
         await astToDOM(parseSpec({ data: tables, vconcat: [] } as never), { api: createAPIContext({ coordinator: setup }) } as never);
       });
     ready = making;
