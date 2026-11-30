@@ -13,7 +13,8 @@
   ],
   "type": "module",
   "sideEffects": [
-    "./dist/elements/define.js"
+    "./dist/elements/define.js",
+    "./dist/autofill/define.js"
   ],
   "exports": {
     ".": {
@@ -39,6 +40,14 @@
     "./react": {
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
+    },
+    "./autofill": {
+      "types": "./dist/autofill/index.d.ts",
+      "default": "./dist/autofill/index.js"
+    },
+    "./autofill/define": {
+      "types": "./dist/autofill/define.d.ts",
+      "default": "./dist/autofill/define.js"
     }
   },
   "publishConfig": {

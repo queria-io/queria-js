@@ -130,6 +130,29 @@ Areas go under lines and lines under points; a layer without `color` takes its o
 
 With a bundler, maps need `maplibre-gl`; install it only when you use maps. The map height of a document is the CSS variable `--queria-map-height` (400px by default).
 
+## Company and address fields of a form
+
+`queria/autofill` shows suggestions under the company name and address fields of a form, and fills the other fields when one is chosen. It loads nothing else, so it adds no DuckDB or maps to the page.
+
+```html
+<script type="module" src="https://cdn.jsdelivr.net/npm/queria@0.26/autofill/define/+esm"></script>
+
+<form>
+  <input name="company" class="queria-company">
+  <input name="corporate_number" class="queria-corporate-number">
+  <input name="postal_code" class="queria-postal-code">
+  <input name="address" class="queria-address">
+  <input name="invoice_number" class="queria-invoice-number">
+</form>
+```
+
+- `queria-company` suggests companies by name from [company-resolver](https://github.com/queria-io/company-resolver). Choosing one fills the fields of the same form: `queria-company` (the registered name), `queria-corporate-number`, `queria-company-kana`, `queria-address` (the head office), `queria-postal-code` (looked up by the [geocoder](https://github.com/queria-io/geocoder)) and `queria-invoice-number` (the qualified invoice issuer number, while it is registered). Leave out the fields the form does not have.
+- `queria-address` suggests prefectures, cities, towns and block numbers from the geocoder as the address is typed. Choosing one fills `queria-address` and, from a town on, `queria-postal-code`.
+- Postal codes are written as `102-0094`. Fields are filled as if typed, with `input` and `change` events, so React and other frameworks see the values. Outside a form, the fields of the whole page are filled.
+- The list is `ul.queria-autofill`, with `li[aria-selected=true]` for the option chosen by the arrow keys; style them to match the page.
+
+With a bundler, `autofill(root, options)` from `queria/autofill` starts it for `root` and returns a function that stops it. `options` sets `limit` (8 by default), `delay` (milliseconds after the last key, 200 by default), `companyApi` and `geocoderApi`. A page with a Content Security Policy needs `https://company-resolver.queria.io` and `https://geocoder.queria.io` in `connect-src`.
+
 ## Content Security Policy
 
 Pages with a Content Security Policy, such as apps inside AI chats, must allow these sources. When one is missing, the error names it.
