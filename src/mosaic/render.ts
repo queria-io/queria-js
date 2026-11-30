@@ -22,6 +22,7 @@ import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
 import { fitPlots } from "./fit.js";
 import { orderAxes, orderSql, type OrderPart } from "./order.js";
+import { type ColorPart, rangeSql, signedColors } from "./signs.js";
 
 type Spec = Record<string, unknown>;
 
@@ -165,7 +166,10 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
     // Axes whose marks keep the order of their rows get their values as the domain, read once the data are made.
     // When the data cannot be read, the plot shows the error of its own query.
     const readOrder = async (part: OrderPart) => rowsOf(await coordinator.query(orderSql(part))).map((r) => r.v);
-    const ordered = await Promise.all(specs.map((s) => orderAxes(s, readOrder).catch(() => s)));
+    // Numbers that cross 0 are colored red to blue around it. Read before the look, which picks the colors.
+    const readRange = async (part: ColorPart) => rowsOf(await coordinator.query(rangeSql(part)))[0] ?? { lo: null, hi: null };
+    const signed = await Promise.all(targets.map((t) => signedColors(t.spec, readRange).catch(() => t.spec)));
+    const ordered = await Promise.all(signed.map((s) => withLook(s, look)).map((s) => orderAxes(s, readOrder).catch(() => s)));
     // Params already made are kept: Mosaic makes only the ones it has not.
     const ast = parseSpec({ params: declared, vconcat: ordered } as never, { inputs: INPUTS } as never);
     const { element } = await astToDOM(ast, { api, params: active } as never);
