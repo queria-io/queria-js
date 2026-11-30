@@ -6,6 +6,10 @@ describe("formatOf", () => {
     const f = formatOf("ja-compact");
     expect([f(13000), f(250000000), f(2020), f("a")]).toEqual(["1.3万", "2.5億", "2020", "a"]);
   });
+  it("writes numbers without the sign with abs-", () => {
+    const f = formatOf("abs-ja-compact");
+    expect([f(-13000), f(-500), f(500)]).toEqual(["1.3万", "500", "500"]);
+  });
 });
 
 describe("withLook", () => {
