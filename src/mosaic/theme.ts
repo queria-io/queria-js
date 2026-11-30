@@ -11,12 +11,16 @@ type Spec = Record<string, unknown>;
  * - ja-compact: 1.3万, 2.5億 (Japanese short scale), numbers under 10,000 in full
  * - compact: the page's language, as 13K and 2.5B in English
  * - percent: 0.125 as 12.5%
+ * - abs-ja-compact, abs-compact, abs-percent: the same without the sign, such as for the left half of a population
+ *   pyramid drawn below 0
  */
-export const FORMATS = ["ja-compact", "compact", "percent"] as const;
+export const FORMATS = ["ja-compact", "compact", "percent", "abs-ja-compact", "abs-compact", "abs-percent"] as const;
 export type FormatName = (typeof FORMATS)[number];
 
 /** The function a format name stands for. Values that are not numbers are written as they are. */
-export const formatOf = (name: FormatName, locale?: string): ((v: unknown) => string) => {
+export const formatOf = (format: FormatName, locale?: string): ((v: unknown) => string) => {
+  const abs = format.startsWith("abs-");
+  const name = abs ? format.slice(4) : format;
   const nf =
     name === "percent"
       ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 })
@@ -24,7 +28,7 @@ export const formatOf = (name: FormatName, locale?: string): ((v: unknown) => st
   const full = new Intl.NumberFormat(name === "ja-compact" ? "ja-JP" : locale, { maximumFractionDigits: 2, useGrouping: false });
   return (v) => {
     if (typeof v !== "number" && typeof v !== "bigint") return v === null || v === undefined ? "" : String(v);
-    const n = Number(v);
+    const n = abs ? Math.abs(Number(v)) : Number(v);
     // Years and other numbers under 10,000 stay as written.
     return name !== "percent" && Math.abs(n) < 10000 ? full.format(n) : nf.format(n);
   };
