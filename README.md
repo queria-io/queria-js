@@ -151,7 +151,7 @@ With a bundler, maps need `maplibre-gl`; install it only when you use maps. The 
 - Postal codes are written as `102-0094`. Fields are filled as if typed, with `input` and `change` events, so React and other frameworks see the values. Outside a form, the fields of the whole page are filled.
 - The list is `ul.queria-autofill`, with `li[aria-selected=true]` for the option chosen by the arrow keys; style them to match the page.
 
-With a bundler, `autofill(root, options)` from `queria/autofill` starts it for `root` and returns a function that stops it. `options` sets `limit` (8 by default), `delay` (milliseconds after the last key, 200 by default), `companyApi` and `geocoderApi`. A page with a Content Security Policy needs `https://company-resolver.queria.io` and `https://geocoder.queria.io` in `connect-src`.
+With a bundler, `autofill(root, options)` from `queria/autofill` starts it for `root` and returns a function that stops it. `options` sets `limit` (1 to 10, 8 by default), `delay` (milliseconds after the last key, 200 by default), `companyApi` and `geocoderApi`. A page with a Content Security Policy needs `https://company-resolver.queria.io` and `https://geocoder.queria.io` in `connect-src`.
 
 ## Content Security Policy
 

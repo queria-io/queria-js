@@ -52,7 +52,7 @@ export const postalCode = (code: string | null | undefined): string | undefined 
 const defined = (fields: Record<string, string | null | undefined>): Fields =>
   Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null && v !== "")) as Fields;
 
-/** The fields a company fills: its name and number now, its address, postal code and invoice number from two more requests */
+/** The fields a company fills: everything from its reverse lookup, and the postal code of its address from the geocoder */
 export const companyFields = async (
   o: Required<AutofillOptions>,
   c: Company,
@@ -78,8 +78,8 @@ export const companyFields = async (
 };
 
 export const companySuggestions = async (o: Required<AutofillOptions>, q: string, signal: AbortSignal): Promise<Suggestion[]> => {
-  const { results } = await getJson<{ results: Company[] }>(o.fetch, url(o.companyApi, "/v1/autocomplete", { name: q, limit: o.limit }), signal);
-  return results.map((c) => ({
+  const { candidates } = await getJson<{ candidates: Company[] }>(o.fetch, url(o.companyApi, "/v1/autocomplete", { name: q, limit: o.limit }), signal);
+  return candidates.map((c) => ({
     label: c.name,
     detail: [c.prefecture, c.city].map((s) => s ?? "").join(""),
     fill: (s) => companyFields(o, c, s),
@@ -148,13 +148,21 @@ type Open = { input: HTMLInputElement; list: HTMLUListElement; items: Suggestion
  * Returns a function that stops it.
  */
 export const autofill = (root: Document | HTMLElement = document, options: AutofillOptions = {}): (() => void) => {
-  const o: Required<AutofillOptions> = { ...DEFAULTS, fetch: globalThis.fetch.bind(globalThis), ...options };
+  const merged = { ...DEFAULTS, ...options };
+  const o: Required<AutofillOptions> = {
+    ...merged,
+    // The geocoder takes 1 to 10; a larger limit would be refused and show nothing
+    limit: Math.min(10, Math.max(1, Math.floor(merged.limit) || DEFAULTS.limit)),
+    fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
+  };
   const doc = root instanceof Document ? root : root.ownerDocument;
   ensureStyle(doc);
   let open: Open | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: AbortController | null = null;
   let uid = 0;
+  /** The id of each input's list, so that a page's own aria-controls never names our list */
+  const ids = new WeakMap<HTMLInputElement, string>();
 
   const close = () => {
     open?.list.remove();
@@ -168,12 +176,17 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     open.active = i;
     [...open.list.children].forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
     const li = open.list.children[i];
-    if (li) open.input.setAttribute("aria-activedescendant", li.id);
-    else open.input.removeAttribute("aria-activedescendant");
+    if (li) {
+      open.input.setAttribute("aria-activedescendant", li.id);
+      // jsdom has no scrollIntoView
+      li.scrollIntoView?.({ block: "nearest" });
+    } else open.input.removeAttribute("aria-activedescendant");
   };
 
   const choose = (input: HTMLInputElement, s: Suggestion) => {
     close();
+    // A suggestion request still waiting would reopen the list and take over `pending`
+    clearTimeout(timer);
     pending?.abort();
     const ac = (pending = new AbortController());
     setValue(input, s.label);
@@ -187,8 +200,12 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     if (items.length === 0 || doc.activeElement !== input) return;
     const list = doc.createElement("ul");
     list.className = "queria-autofill";
-    list.id = input.getAttribute("aria-controls") ?? `queria-autofill-${++uid}`;
+    let id = ids.get(input);
+    if (!id) ids.set(input, (id = `queria-autofill-${++uid}`));
+    list.id = id;
     list.setAttribute("role", "listbox");
+    // Keep the focus in the input when the list's scrollbar is pressed, or the list would close
+    list.addEventListener("mousedown", (e) => e.preventDefault());
     items.forEach((s, i) => {
       const li = doc.createElement("li");
       li.id = `${list.id}-${i}`;
@@ -196,10 +213,7 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
       li.append(s.label);
       if (s.detail) li.append(Object.assign(doc.createElement("small"), { textContent: s.detail }));
       // mousedown, not click: the input would lose focus first and close the list
-      li.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        choose(input, s);
-      });
+      li.addEventListener("mousedown", () => choose(input, s));
       list.append(li);
     });
     const r = input.getBoundingClientRect();
@@ -243,7 +257,8 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
   };
 
   const onKey = (e: KeyboardEvent) => {
-    if (!open || e.target !== open.input) return;
+    // Keys that pick and confirm an IME conversion (Japanese input) are not for the list
+    if (!open || e.target !== open.input || e.isComposing || e.keyCode === 229) return;
     const n = open.items.length;
     const chosen = open.items[open.active];
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -252,15 +267,24 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     } else if (e.key === "Enter" && chosen) {
       e.preventDefault();
       choose(open.input, chosen);
-    } else if (e.key === "Escape") close();
+    } else if (e.key === "Escape") {
+      clearTimeout(timer);
+      pending?.abort();
+      close();
+    }
   };
 
   const onBlur = (e: Event) => e.target === open?.input && close();
+  // The list is placed under the input once, so close it when anything else scrolls or the window is resized
+  const onMove = (e: Event) => open && !(e.target instanceof Node && open.list.contains(e.target)) && close();
+  const view = doc.defaultView;
 
   root.addEventListener("input", onInput);
   root.addEventListener("focusin", onFocus);
   root.addEventListener("keydown", onKey as EventListener);
   root.addEventListener("focusout", onBlur);
+  doc.addEventListener("scroll", onMove, true);
+  view?.addEventListener("resize", onMove);
   return () => {
     close();
     clearTimeout(timer);
@@ -269,5 +293,7 @@ export const autofill = (root: Document | HTMLElement = document, options: Autof
     root.removeEventListener("focusin", onFocus);
     root.removeEventListener("keydown", onKey as EventListener);
     root.removeEventListener("focusout", onBlur);
+    doc.removeEventListener("scroll", onMove, true);
+    view?.removeEventListener("resize", onMove);
   };
 };

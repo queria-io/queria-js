@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { autofill, postalCode } from "./index.js";
 
 const ANSWERS: Record<string, unknown> = {
-  "/v1/autocomplete?name=": { results: [{ corporate_number: "1180301018771", name: "トヨタ自動車株式会社", prefecture: "愛知県", city: "豊田市" }] },
+  "/v1/autocomplete?name=": { candidates: [{ corporate_number: "1180301018771", name: "トヨタ自動車株式会社", prefecture: "愛知県", city: "豊田市" }] },
   "/v1/reverse": {
     corporate_number: "1180301018771",
     name: "トヨタ自動車株式会社",
@@ -91,6 +91,47 @@ describe("autofill", () => {
     expect(document.querySelector(".queria-autofill")).toBeNull();
     type(field("company"), "");
     expect(fakeFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reopen the list from a request still waiting after Escape or a choice", async () => {
+    start();
+    type(field("company"), "トヨタ");
+    await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
+    type(field("company"), "トヨタ自");
+    key(field("company"), "Escape");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelector(".queria-autofill")).toBeNull();
+
+    type(field("company"), "トヨタ");
+    await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
+    type(field("company"), "トヨタ自");
+    key(field("company"), "ArrowDown");
+    key(field("company"), "Enter");
+    await vi.waitFor(() => expect(field("postal-code").value).toBe("471-8571"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelector(".queria-autofill")).toBeNull();
+  });
+
+  it("leaves the keys of an IME conversion to the IME", async () => {
+    start();
+    type(field("company"), "トヨタ");
+    await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
+    const ime = (k: string) =>
+      field("company").dispatchEvent(new KeyboardEvent("keydown", { key: k, isComposing: true, bubbles: true }));
+    ime("ArrowDown");
+    ime("Enter");
+    expect(document.querySelector(".queria-autofill li[aria-selected=true]")).toBeNull();
+    expect(document.querySelector(".queria-autofill")).not.toBeNull();
+  });
+
+  it("closes the list when the page scrolls, but not when the list does", async () => {
+    start();
+    type(field("company"), "トヨタ");
+    await vi.waitFor(() => expect(document.querySelector(".queria-autofill")).not.toBeNull());
+    document.querySelector(".queria-autofill")?.dispatchEvent(new Event("scroll"));
+    expect(document.querySelector(".queria-autofill")).not.toBeNull();
+    document.dispatchEvent(new Event("scroll"));
+    expect(document.querySelector(".queria-autofill")).toBeNull();
   });
 
   it("ignores other inputs", async () => {
