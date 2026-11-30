@@ -4,7 +4,6 @@
   <body style="font-family: sans-serif; max-width: 520px">
     <h2>Web Component</h2>
     <queria-doc
-      api-url=""
       datasets="queria/e_stat"
       doc='{"data": {"pop": {"type": "table", "query": "SELECT year, CASE area WHEN &apos;13224&apos; THEN &apos;Tama&apos; ELSE &apos;Musashino&apos; END AS name, any_value(value) AS population FROM e_stat.ssds.a_municipal_population WHERE area IN (&apos;13224&apos;, &apos;13203&apos;) AND cat01 = &apos;A1101&apos; AND value IS NOT NULL GROUP BY ALL"}},
            "blocks": [{"id": "b1", "type": "spec", "spec": {"plot": [{"mark": "lineY", "data": {"from": "pop"}, "x": "year", "y": "population", "stroke": "name"}], "height": 160}}]}'></queria-doc>
