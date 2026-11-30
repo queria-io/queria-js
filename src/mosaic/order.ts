@@ -1,0 +1,80 @@
+// The order of the categories on a band axis whose marks keep the order of their rows (`sort: {y: "data"}`).
+// Plot takes the domain of a sorted axis from the one mark that sorts it, so the rows of the other marks are left out
+// (a ranking drawn as a top, a middle and a bottom part shows only the top), and Mosaic's queries do not keep the
+// order of the rows. Queria reads the values of those marks in the order of their rows and gives them as the domain.
+
+type Spec = Record<string, unknown>;
+
+const isObject = (v: unknown): v is Spec => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const CHANNELS = ["x", "y", "fx", "fy"] as const;
+type Channel = (typeof CHANNELS)[number];
+
+/** One mark's part of an ordered axis: the column it puts on the axis and the data it reads */
+export type OrderPart = { from: string; column: string };
+
+/** The axes of a plot whose marks keep the order of their rows, and where their values come from */
+export const orderedAxes = (spec: Spec): Partial<Record<Channel, OrderPart[]>> => {
+  if (!Array.isArray(spec.plot)) return {};
+  const out: Partial<Record<Channel, OrderPart[]>> = {};
+  for (const ch of CHANNELS) {
+    if (`${ch}Domain` in spec) continue;
+    const marks = spec.plot.filter((m): m is Spec => isObject(m) && typeof m.mark === "string");
+    if (!marks.some((m) => isObject(m.sort) && m.sort[ch] === "data")) continue;
+    // The domain holds the values of every mark on the axis. Each has to name a column of a table, without filters:
+    // otherwise the values are not known.
+    const onAxis = marks.filter((m) => m[ch] !== undefined);
+    const parts = onAxis.flatMap((m) =>
+      isObject(m.data) && typeof m.data.from === "string" && m.data.filterBy === undefined && typeof m[ch] === "string"
+        ? [{ from: m.data.from, column: m[ch] as string }]
+        : [],
+    );
+    if (parts.length === onAxis.length) out[ch] = parts;
+  }
+  return out;
+};
+
+const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+
+/** The SQL that reads one part's values in the order of its rows */
+export const orderSql = (part: OrderPart): string => `SELECT ${quote(part.column)} AS v FROM ${quote(part.from)}`;
+
+/** The values in the order they first come, empty ones left out */
+export const orderedValues = (lists: readonly (readonly unknown[])[]): unknown[] => {
+  const seen = new Set<unknown>();
+  const out: unknown[] = [];
+  for (const v of lists.flat()) {
+    if (v === null || v === undefined || v === "" || seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+};
+
+/** The plot with the axes' domains given and the marks' "data" sorts on them taken out */
+export const withOrders = (spec: Spec, domains: Partial<Record<Channel, unknown[]>>): Spec => {
+  const channels = Object.keys(domains) as Channel[];
+  if (channels.length === 0 || !Array.isArray(spec.plot)) return spec;
+  const plot = spec.plot.map((m) => {
+    if (!isObject(m) || !isObject(m.sort)) return m;
+    const sort = Object.fromEntries(Object.entries(m.sort).filter(([k, v]) => !(channels.includes(k as Channel) && v === "data")));
+    const { sort: _, ...rest } = m;
+    return Object.keys(sort).length > 0 ? { ...rest, sort } : rest;
+  });
+  return { ...spec, ...Object.fromEntries(channels.map((ch) => [`${ch}Domain`, domains[ch]])), plot };
+};
+
+/**
+ * The spec with the domains of its ordered axes, at any depth of hconcat and vconcat. `values` reads the values of a
+ * part in the order of its rows.
+ */
+export const orderAxes = async (spec: Spec, values: (part: OrderPart) => Promise<unknown[]>): Promise<Spec> => {
+  for (const key of ["hconcat", "vconcat"] as const)
+    if (Array.isArray(spec[key]))
+      return { ...spec, [key]: await Promise.all((spec[key] as unknown[]).map((s) => (isObject(s) ? orderAxes(s, values) : s))) };
+  const axes = Object.entries(orderedAxes(spec)) as [Channel, OrderPart[]][];
+  if (axes.length === 0) return spec;
+  const domains = await Promise.all(axes.map(async ([ch, parts]) => [ch, orderedValues(await Promise.all(parts.map(values)))] as const));
+  // Only names make a band of categories. A domain of numbers or dates would bend a continuous scale at each value.
+  return withOrders(spec, Object.fromEntries(domains.filter(([, d]) => d.length > 0 && d.every((v) => typeof v === "string"))));
+};

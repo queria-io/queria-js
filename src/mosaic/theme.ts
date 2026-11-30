@@ -63,6 +63,13 @@ const numberColors = (spec: Spec): Spec => {
   return { colorInterpolate: (t: number) => mix(stops, Math.min(1, Math.max(0, t))) };
 };
 
+/**
+ * Room under the x axis for its label. Plot puts the label at the bottom edge of the figure, 30px below the axis by
+ * default, where the 11px Japanese of the tick labels and the label touch.
+ */
+const bottomMargin = (spec: Spec): Spec =>
+  "marginBottom" in spec || spec.xAxis === "top" || spec.xAxis === null || spec.xLabel === null ? {} : { marginBottom: 36 };
+
 /** A plot's marks and interactors in Queria's look. */
 const lookOfPlot = (entries: unknown[], { tone = "light", locale }: LookOptions): unknown[] => {
   const { fg, base, accent } = TONES[tone];
@@ -99,7 +106,7 @@ export const withLook = (spec: Spec, options: LookOptions = {}): Spec => {
   const { tone = "light", font = "system-ui, sans-serif", locale } = options;
   if (Array.isArray(spec.plot)) {
     const style = { fontFamily: font, fontSize: "11px", color: TONES[tone].muted, background: "transparent" };
-    return { ...numberColors(spec), ...withFormats(spec, locale), style: isObject(spec.style) ? { ...style, ...spec.style } : (spec.style ?? style), plot: lookOfPlot(spec.plot, options) };
+    return { ...numberColors(spec), ...bottomMargin(spec), ...withFormats(spec, locale), style: isObject(spec.style) ? { ...style, ...spec.style } : (spec.style ?? style), plot: lookOfPlot(spec.plot, options) };
   }
   if (Array.isArray(spec.map)) {
     const { map, ...attributes } = spec;

@@ -59,6 +59,8 @@ export type RenderDocOptions = {
   cooperativeGestures?: boolean;
   /** The functions data of type "compute" and the maps' search boxes call, by name */
   functions?: Readonly<Record<string, ComputeFn | SearchFn>>;
+  /** Called when a plot cannot draw its rows. The plot shows the error in its place. */
+  onError?: (error: unknown) => void;
 };
 
 export type RenderedDoc = {
@@ -251,6 +253,7 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
     locale,
     cooperativeGestures: options.cooperativeGestures,
     functions: options.functions,
+    onError: options.onError,
     // Recorded answers are of the first view: once computed data change, the queries go to DuckDB.
     onCompute: () => {
       replay?.live();
