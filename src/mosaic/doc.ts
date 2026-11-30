@@ -254,6 +254,7 @@ export const renderDoc = async (el: HTMLElement, doc: Doc, options: RenderDocOpt
     cooperativeGestures: options.cooperativeGestures,
     functions: options.functions,
     onError: options.onError,
+    canQuery: replay ? (sql) => replay.has(sql) : undefined,
     // Recorded answers are of the first view: once computed data change, the queries go to DuckDB.
     onCompute: () => {
       replay?.live();

@@ -27,6 +27,16 @@ it("runs the statements on the fallback before the first query it misses", async
   expect(seen).toEqual(["CREATE TABLE t AS SELECT 1", "SELECT * FROM t", "CREATE TABLE u AS SELECT 2"]);
 });
 
+it("tells which queries are answered without starting the fallback", async () => {
+  const fallback = { query: async () => new Uint8Array([9]) } as unknown as Connector;
+  const replay = replayConnector({ "SELECT 1": "AQ==" }, { fallback });
+  expect(replay.has("SELECT 1")).toBe(true);
+  expect(replay.has("SELECT 2")).toBe(false);
+  await ask(replay, "arrow", "SELECT 3");
+  expect(replay.has("SELECT 2")).toBe(true);
+  expect(replayConnector({}).has("SELECT 2")).toBe(false);
+});
+
 describe("versions", () => {
   it("reads each dataset's version and tells whether the record is of the same versions", () => {
     const now = versionsOf([
