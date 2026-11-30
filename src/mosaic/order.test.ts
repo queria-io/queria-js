@@ -13,12 +13,14 @@ describe("orderedAxes", () => {
     expect(orderedAxes({ plot: [bar("top")], yDomain: ["a"] })).toEqual({});
     expect(orderedAxes({ plot: [bar("top"), { ...bar("x"), data: { from: "x", filterBy: "$s" } }] })).toEqual({});
     expect(orderedAxes({ plot: [{ ...bar("top"), sort: { y: "-x" } }] })).toEqual({});
+    expect(orderedAxes({ plot: [{ ...bar("top"), sort: { y: "data", reverse: true } }, bar("bottom")] })).toEqual({});
+    expect(orderedAxes({ plot: [{ ...bar("top"), sort: { y: "data", limit: 10 } }] })).toEqual({});
   });
 });
 
 describe("orderedValues", () => {
-  it("keeps the first place of each value and leaves out empty ones", () => {
-    expect(orderedValues([["東京", "大阪", null], ["大阪", "鳥取", ""]])).toEqual(["東京", "大阪", "鳥取"]);
+  it("keeps the first place of each value and leaves out missing ones", () => {
+    expect(orderedValues([["東京", "大阪", null], ["大阪", "鳥取", "", undefined]])).toEqual(["東京", "大阪", "鳥取", ""]);
   });
 });
 

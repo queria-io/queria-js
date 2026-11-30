@@ -45,6 +45,7 @@ export const fitPlots = (root: Element, onError?: (error: unknown) => void): voi
       } catch (error) {
         const message = document.createElement("p");
         message.className = "queria-error";
+        message.style.cssText = "margin:0;white-space:pre-wrap";
         message.textContent = error instanceof Error ? error.message : String(error);
         plot.element.replaceChildren(message);
         // Mosaic resolves this only after a draw that succeeds. Left pending, the plots after this one never draw.

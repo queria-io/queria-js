@@ -20,7 +20,10 @@ export const orderedAxes = (spec: Spec): Partial<Record<Channel, OrderPart[]>> =
   for (const ch of CHANNELS) {
     if (`${ch}Domain` in spec) continue;
     const marks = spec.plot.filter((m): m is Spec => isObject(m) && typeof m.mark === "string");
-    if (!marks.some((m) => isObject(m.sort) && m.sort[ch] === "data")) continue;
+    const sorting = marks.filter((m) => isObject(m.sort) && m.sort[ch] === "data");
+    if (sorting.length === 0) continue;
+    // A sort that reverses or limits the order is left to Plot: the domain given in its place would undo it.
+    if (sorting.some((m) => isObject(m.sort) && ("reverse" in m.sort || "limit" in m.sort))) continue;
     // The domain holds the values of every mark on the axis. Each has to name a column of a table, without filters:
     // otherwise the values are not known.
     const onAxis = marks.filter((m) => m[ch] !== undefined);
@@ -36,15 +39,16 @@ export const orderedAxes = (spec: Spec): Partial<Record<Channel, OrderPart[]>> =
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
-/** The SQL that reads one part's values in the order of its rows */
-export const orderSql = (part: OrderPart): string => `SELECT ${quote(part.column)} AS v FROM ${quote(part.from)}`;
+/** The SQL that reads one part's values in the order they first come in its rows, each once */
+export const orderSql = (part: OrderPart): string =>
+  `SELECT v FROM (SELECT ${quote(part.column)} AS v, row_number() OVER () AS i FROM ${quote(part.from)}) GROUP BY v ORDER BY min(i)`;
 
-/** The values in the order they first come, empty ones left out */
+/** The values in the order they first come, missing ones left out. An empty name is a category Plot draws. */
 export const orderedValues = (lists: readonly (readonly unknown[])[]): unknown[] => {
   const seen = new Set<unknown>();
   const out: unknown[] = [];
   for (const v of lists.flat()) {
-    if (v === null || v === undefined || v === "" || seen.has(v)) continue;
+    if (v === null || v === undefined || seen.has(v)) continue;
     seen.add(v);
     out.push(v);
   }
