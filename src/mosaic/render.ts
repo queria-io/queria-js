@@ -21,6 +21,7 @@ import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatem
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
 import { fitPlots } from "./fit.js";
+import { legendsAbove } from "./legend.js";
 import { orderAxes, orderSql, type OrderPart } from "./order.js";
 import { type ColorPart, rangeSql, signedColors } from "./signs.js";
 
@@ -174,6 +175,7 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
     const ast = parseSpec({ params: declared, vconcat: ordered } as never, { inputs: INPUTS } as never);
     const { element } = await astToDOM(ast, { api, params: active } as never);
     fitPlots(element, options.onError);
+    legendsAbove(element);
     fresh.forEach(([name]) => made.add(name));
     if (first) setValues(active, values);
     first = false;
