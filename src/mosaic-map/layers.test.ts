@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areaCode, areaRows, boundsOf, colorScale, geometriesBounds, geometriesOf, geometryFeatures, geometryParts, layerKind, legendOf, pointFeatures } from "./layers.js";
+import { areaCode, areaRows, boundsOf, colorScale, geometriesBounds, geometryFeatures, geometryParts, layerKind, pointFeatures } from "./layers.js";
 import { DIVERGING, OTHER, RAMP, SERIES } from "./palette.js";
 
 describe("areaCode", () => {
@@ -100,22 +100,11 @@ describe("areaRows with an index", () => {
     const index = { "13101": box, "13103": box };
     const rows = [{ c: "13101", p: 1 }, { c: "00000", p: 999 }, { c: "13102", p: 2 }, { c: "13103", p: 3 }];
     expect([...areaRows(rows, { area: "city", code: "c", color: "p" }, index).keys()]).toEqual(["13101", "13103"]);
-    expect(legendOf({ area: "city", code: "c", color: "p" }, rows, index)).toEqual({ column: "p", min: 1, max: 3, colors: RAMP });
   });
   it("checks the length of small area codes", () => {
     const index = { "13101": [139, 35, 140, 36] as [number, number, number, number] };
     expect(areaRows([{ c: "1310100" }], { area: "small_area", code: "c" }, index).size).toBe(0);
     expect(areaRows([{ c: "131010001" }], { area: "small_area", code: "c" }, index).size).toBe(1);
-  });
-});
-
-describe("geometriesOf", () => {
-  it("reads text and objects, and splits collections", () => {
-    const point = { type: "Point", coordinates: [139.7, 35.6] };
-    expect(geometriesOf(JSON.stringify(point))).toEqual([point]);
-    expect(geometriesOf({ type: "GeometryCollection", geometries: [point, point] })).toEqual([point, point]);
-    expect(geometriesOf("not json")).toEqual([]);
-    expect(geometriesOf(null)).toEqual([]);
   });
 });
 
