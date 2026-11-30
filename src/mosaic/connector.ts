@@ -64,6 +64,12 @@ export const versionsOf = (datasets: readonly { qualified_name: string; catalog_
 export const sameVersions = (recorded: Record<string, string>, now: Record<string, string>): boolean =>
   Object.entries(recorded).every(([name, v]) => now[name] === v);
 
+export type ReplayConnector = Connector & {
+  live: () => void;
+  /** Whether a query is answered without starting the fallback: it is recorded, or the fallback has already started */
+  has: (sql: string) => boolean;
+};
+
 /** The error of a query that has no recorded answer and no fallback. */
 export class NoAnswerError extends Error {
   constructor(readonly sql: string) {
@@ -77,7 +83,7 @@ export class NoAnswerError extends Error {
  * DuckDB starts. A query that is not in the record goes to `fallback`, such as queriaConnector; without one it fails
  * with a NoAnswerError.
  */
-export const replayConnector = (answers: Answers, { fallback }: { fallback?: Connector } = {}): Connector & { live: () => void } => {
+export const replayConnector = (answers: Answers, { fallback }: { fallback?: Connector } = {}): ReplayConnector => {
   const run = fallback?.query as ((r: Request, o?: object) => Promise<unknown>) | undefined;
   // The fallback needs the tables the statements create. They are kept, and run there once a query misses.
   const execs: Request[] = [];
@@ -97,5 +103,9 @@ export const replayConnector = (answers: Answers, { fallback }: { fallback?: Con
     return run(req, options);
   };
   // After live(), every query goes to the fallback, such as when the data the record was made from have changed.
-  return { query, live: () => (replaying = false) } as Connector & { live: () => void };
+  return {
+    query,
+    live: () => (replaying = false),
+    has: (sql: string) => (replaying && answers[sql] !== undefined) || (run !== undefined && (ready !== null || !replaying)),
+  } as ReplayConnector;
 };

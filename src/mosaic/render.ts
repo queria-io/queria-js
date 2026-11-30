@@ -22,8 +22,8 @@ import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
 import { fitPlots } from "./fit.js";
 import { placePlotLegends } from "./legend.js";
-import { orderAxes, orderSql, type OrderPart } from "./order.js";
-import { type ColorPart, rangeSql, signedColors } from "./signs.js";
+import { orderAxes, orderedAxes, orderSql, type OrderPart } from "./order.js";
+import { colorParts, type ColorPart, rangeSql, signedColors } from "./signs.js";
 
 type Spec = Record<string, unknown>;
 
@@ -44,7 +44,18 @@ export type DrawOptions = {
   onCompute?: () => void;
   /** Called when a plot cannot draw its rows */
   onError?: (error: unknown) => void;
+  /**
+   * Whether a query of Queria's own (the order of an axis, the range of a color) is sent. Recorded answers made before
+   * those queries have none for them, and a miss would start DuckDB only to answer it.
+   */
+  canQuery?: (sql: string) => boolean;
 };
+
+/** Whether a spec, at any depth of hconcat and vconcat, needs a query of Queria's own before it is drawn */
+const readsOwn = (spec: Spec): boolean =>
+  (["hconcat", "vconcat"] as const).some((k) => Array.isArray(spec[k]) && (spec[k] as unknown[]).some((s) => typeof s === "object" && s !== null && readsOwn(s as Spec))) ||
+  Object.keys(orderedAxes(spec)).length > 0 ||
+  colorParts(spec).length > 0;
 
 /** The rows of a query's answer */
 const rowsOf = (table: unknown): Record<string, unknown>[] => (table as { toArray(): Record<string, unknown>[] }).toArray();
@@ -114,6 +125,8 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
       : await fn.run(args, { query: (sql) => c.query(sql) as Promise<ComputeTable> });
     for (const sql of tableStatements(name, fn.columns, rows)) await c.exec(sql);
   };
+  // The data computed from Params and the data that read them: their rows change after a draw.
+  const changing = new Set(Object.entries(data).flatMap(([name, d]) => (isCompute(d) ? [name, ...readersOf(data, name)] : [])));
   // A change of an arg computes the table again, makes the data that read it again, and queries every view again.
   // Params set together, such as the longitude and latitude of a click, compute once.
   let changed = false;
@@ -159,29 +172,48 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
       .catch(() => undefined)
       .then(async () => {
         for (const [name, d] of computed) await compute(name, d, setup);
+        // `as never`: the doc is checked by its JSON Schema, not by Mosaic's types. Those know neither Queria's own
+        // components (map, table, kpi, value) nor a Selection in the params map, though Mosaic takes both
         await astToDOM(parseSpec({ data: tables, vconcat: [] } as never), { api: createAPIContext({ coordinator: setup }) } as never);
       });
     ready = making;
     // A view whose query fails shows the error; `settled` waits for the data.
     running = running.then(() => making).catch((e: unknown) => console.error(e));
     // Axes whose marks keep the order of their rows get their values as the domain, read once the data are made.
-    // When the data cannot be read, the plot shows the error of its own query.
-    const readOrder = async (part: OrderPart) => rowsOf(await coordinator.query(orderSql(part))).map((r) => r.v);
+    // When the data cannot be read, the plot shows the error of its own query. The domain is read once, so data
+    // computed again from Params are left to Plot: their rows change after the draw.
+    const readOwn = async (from: string, sql: string): Promise<Record<string, unknown>[]> => {
+      if (changing.has(from)) throw new Error(`The rows of "${from}" change with its Params`);
+      if (options.canQuery && !options.canQuery(sql)) throw new Error(`No answer without DuckDB for: ${sql}`);
+      return rowsOf(await coordinator.query(sql));
+    };
+    const readOrder = async (part: OrderPart) => (await readOwn(part.from, orderSql(part))).map((r) => r.v);
     // Numbers that cross 0 are colored red to blue around it. Read before the look, which picks the colors.
-    const readRange = async (part: ColorPart) => rowsOf(await coordinator.query(rangeSql(part)))[0] ?? { lo: null, hi: null };
-    const signed = await Promise.all(targets.map((t) => signedColors(t.spec, readRange).catch(() => t.spec)));
-    const ordered = await Promise.all(signed.map((s) => withLook(s, look)).map((s) => orderAxes(s, readOrder).catch(() => s)));
+    const readRange = async (part: ColorPart) => (await readOwn(part.from, rangeSql(part)))[0] ?? { lo: null, hi: null };
+    const own = async (spec: Spec): Promise<Spec> => {
+      const signed = await signedColors(spec, readRange).catch(() => spec);
+      const looked = withLook(signed, look);
+      return orderAxes(looked, readOrder).catch(() => looked);
+    };
     // Params already made are kept: Mosaic makes only the ones it has not.
-    const ast = parseSpec({ params: declared, vconcat: ordered } as never, { inputs: INPUTS } as never);
-    const { element } = await astToDOM(ast, { api, params: active } as never);
-    fitPlots(element, options.onError);
-    placePlotLegends(element);
+    const place = async (group: readonly { el: HTMLElement; spec: Spec }[]): Promise<void> => {
+      if (group.length === 0) return;
+      const ast = parseSpec({ params: declared, vconcat: group.map((t) => t.spec) } as never, { inputs: INPUTS } as never);
+      const { element } = await astToDOM(ast, { api, params: active } as never);
+      fitPlots(element, options.onError);
+      placePlotLegends(element);
+      if (first) setValues(active, values);
+      first = false;
+      const children = [...element.children] as HTMLElement[];
+      group.forEach((t, i) => children[i] && (t.el.replaceChildren(children[i]), drawnInto.push(t.el)));
+    };
+    // The views that need no query of Queria's own are drawn at once. The others wait for their data to be made.
+    const looked = targets.map((t, i) => ({ el: t.el, spec: specs[i], raw: t.spec, waits: readsOwn(t.spec) }));
+    await place(looked.filter((t) => !t.waits));
+    const waiting = looked.filter((t) => t.waits);
+    await place(await Promise.all(waiting.map(async (t) => ({ el: t.el, spec: await own(t.raw) }))));
     fresh.forEach(([name]) => made.add(name));
-    if (first) setValues(active, values);
-    first = false;
     computed.forEach(([name, d]) => follow(name, d));
-    const children = [...element.children] as HTMLElement[];
-    targets.forEach((t, i) => children[i] && (t.el.replaceChildren(children[i]), drawnInto.push(t.el)));
     await answered();
   };
   // One draw at a time: a later draw reads the tables and Params an earlier one makes.

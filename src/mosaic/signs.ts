@@ -9,8 +9,9 @@ const isObject = (v: unknown): v is Spec => typeof v === "object" && v !== null 
 /** Keys with which a spec sets its own colors */
 const OWN_COLORS = ["colorScale", "colorScheme", "colorRange", "colorInterpolate", "colorDomain", "colorPivot"];
 
-/** A color written as a value (#94a3b8, red), which names no column. The query of a missing column would fail. */
-const isColor = (v: string): boolean => /^(#|rgba?\(|hsla?\()/i.test(v) || (typeof CSS !== "undefined" && CSS.supports("color", v));
+/** A color written as a value (#94a3b8, red, none), which names no column. The query of a missing column would fail. */
+const isColor = (v: string): boolean =>
+  /^(#|rgba?\(|hsla?\()/i.test(v) || /^(none|currentcolor|transparent)$/i.test(v) || (typeof CSS !== "undefined" && CSS.supports("color", v));
 
 /** A column a mark colors by, and the data it reads */
 export type ColorPart = { from: string; column: string };

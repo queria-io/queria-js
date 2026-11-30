@@ -14,6 +14,9 @@ describe("colorParts", () => {
     expect(colorParts({ plot: [dot("v")], colorScheme: "reds" })).toEqual([]);
     expect(colorParts({ plot: [dot("v")], colorPivot: 10 })).toEqual([]);
   });
+  it("leaves fills and strokes that are not columns", () => {
+    expect(colorParts({ plot: [dot("none"), dot("#94a3b8"), dot("currentColor")] })).toEqual([]);
+  });
 });
 
 describe("crossesZero", () => {
