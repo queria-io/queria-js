@@ -30,6 +30,15 @@ type MosaicPlot = {
   synch?: { resolve: () => void };
 };
 
+/** Show the error in the element in place of what it holds */
+export const showError = (el: Element, error: unknown): void => {
+  const message = document.createElement("p");
+  message.className = "queria-error";
+  message.style.cssText = "margin:0;white-space:pre-wrap";
+  message.textContent = error instanceof Error ? error.message : String(error);
+  el.replaceChildren(message);
+};
+
 /**
  * Make each plot under the element widen its margins to its labels whenever it draws. A plot that cannot draw its rows
  * (Plot throws on a channel it cannot read) shows the error in its place, instead of an empty figure.
@@ -43,11 +52,7 @@ export const fitPlots = (root: Element, onError?: (error: unknown) => void): voi
       try {
         await draw();
       } catch (error) {
-        const message = document.createElement("p");
-        message.className = "queria-error";
-        message.style.cssText = "margin:0;white-space:pre-wrap";
-        message.textContent = error instanceof Error ? error.message : String(error);
-        plot.element.replaceChildren(message);
+        showError(plot.element, error);
         // Mosaic resolves this only after a draw that succeeds. Left pending, the plots after this one never draw.
         plot.synch?.resolve();
         onError?.(error);

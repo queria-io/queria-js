@@ -20,7 +20,7 @@ import { keptSlider } from "./slider.js";
 import { argParams, argValues, declaredValue, isCompute, paramValue, tableStatements, type ComputeData, type ComputeFn, type ComputeTable } from "./compute.js";
 import { readersOf, usedData, withLook } from "./theme.js";
 import { setValues, splitValues } from "./selection-value.js";
-import { fitPlots } from "./fit.js";
+import { fitPlots, showError } from "./fit.js";
 import { placePlotLegends } from "./legend.js";
 import { orderAxes, orderedAxes, orderSql, type OrderPart } from "./order.js";
 import { colorParts, type ColorPart, rangeSql, signedColors } from "./signs.js";
@@ -42,7 +42,7 @@ export type DrawOptions = {
   functions?: Readonly<Record<string, ComputeFn | SearchFn>>;
   /** Called before computed data first change, when the recorded answers stop matching */
   onCompute?: () => void;
-  /** Called when a plot cannot draw its rows */
+  /** Called when a plot cannot draw its rows, or the data cannot be made */
   onError?: (error: unknown) => void;
   /**
    * Whether a query of Queria's own (the order of an axis, the range of a color) is sent. Recorded answers made before
@@ -212,8 +212,19 @@ export const startDoc = (data: Readonly<Record<string, Spec>>, params: Readonly<
     await place(looked.filter((t) => !t.waits));
     const waiting = looked.filter((t) => t.waits);
     await place(await Promise.all(waiting.map(async (t) => ({ el: t.el, spec: await own(t.raw) }))));
-    fresh.forEach(([name]) => made.add(name));
-    computed.forEach(([name, d]) => follow(name, d));
+    // When the data cannot be made, the views that read them have no rows: they say why instead of showing empty.
+    const failed = await making.then(
+      () => undefined,
+      (e: unknown) => e ?? new Error("The data could not be made"),
+    );
+    if (failed === undefined) {
+      fresh.forEach(([name]) => made.add(name));
+      computed.forEach(([name, d]) => follow(name, d));
+    } else {
+      const names = new Set(fresh.map(([name]) => name));
+      looked.filter((t) => Object.keys(usedData(data, [t.spec])).some((n) => names.has(n))).forEach((t) => showError(t.el, failed));
+      options.onError?.(failed);
+    }
     await answered();
   };
   // One draw at a time: a later draw reads the tables and Params an earlier one makes.
