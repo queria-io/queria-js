@@ -59,7 +59,7 @@ export type RenderDocOptions = {
   cooperativeGestures?: boolean;
   /** The functions data of type "compute" and the maps' search boxes call, by name */
   functions?: Readonly<Record<string, ComputeFn | SearchFn>>;
-  /** Called when a plot cannot draw its rows. The plot shows the error in its place. */
+  /** Called when a plot cannot draw its rows, or the data cannot be made. The blocks show the error in their place. */
   onError?: (error: unknown) => void;
 };
 
