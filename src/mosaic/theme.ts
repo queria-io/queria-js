@@ -145,7 +145,24 @@ export const readsName = (d: Spec, name: string): boolean => {
   return new RegExp(`(^|[^A-Za-z0-9_."])(${quoted}|${bare}(?=$|[^A-Za-z0-9_"]))`, "i").test(d.query);
 };
 
-/** The data whose SQL reads `name`, directly or through other data, in the order they are defined */
+/**
+ * The names in the order the tables are made: each after the data its SQL reads, and otherwise in the order they are
+ * defined. A document may define a data before the data it reads.
+ */
+const inReadOrder = (data: Readonly<Record<string, Spec>>, names: readonly string[]): string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const visit = (n: string): void => {
+    if (seen.has(n)) return;
+    seen.add(n);
+    names.filter((other) => other !== n && readsName(data[n], other)).forEach(visit);
+    out.push(n);
+  };
+  names.forEach(visit);
+  return out;
+};
+
+/** The data whose SQL reads `name`, directly or through other data, each after the data it reads */
 export const readersOf = (data: Readonly<Record<string, Spec>>, name: string): string[] => {
   const found = new Set<string>([name]);
   let grew = true;
@@ -157,11 +174,11 @@ export const readersOf = (data: Readonly<Record<string, Spec>>, name: string): s
         grew = true;
       }
   }
-  return Object.keys(data).filter((n) => n !== name && found.has(n));
+  return inReadOrder(data, Object.keys(data).filter((n) => n !== name && found.has(n)));
 };
 
 /**
- * The data definitions the specs read, and the ones those read in their SQL, in the order they are defined. Data
+ * The data definitions the specs read, and the ones those read in their SQL, each after the data it reads. Data
  * that nothing reads (such as SQL that checks a figure in the text) is not made into a table.
  */
 export const usedData = (data: Readonly<Record<string, Spec>>, specs: readonly unknown[]): Record<string, Spec> => {
@@ -179,7 +196,7 @@ export const usedData = (data: Readonly<Record<string, Spec>>, specs: readonly u
         }
     }
   }
-  return Object.fromEntries(names.filter((n) => used.has(n)).map((n) => [n, data[n]]));
+  return Object.fromEntries(inReadOrder(data, names.filter((n) => used.has(n))).map((n) => [n, data[n]]));
 };
 
 /** A short, stable name for a value: the same data gets the same schema, so recorded answers match. */

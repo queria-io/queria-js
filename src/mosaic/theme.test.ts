@@ -36,6 +36,11 @@ describe("usedData", () => {
     expect(Object.keys(usedData(data, [{ plot: [{ mark: "dot", data: { from: "b" } }] }]))).toEqual(["a", "b"]);
   });
 
+  it("puts each data after the data its SQL reads, though it is defined before them", () => {
+    const data = { top: { query: "SELECT * FROM city JOIN prefs USING (code)" }, city: { query: "SELECT 1" }, prefs: { query: "SELECT 2" } };
+    expect(Object.keys(usedData(data, [{ plot: [{ mark: "barX", data: { from: "top" } }] }]))).toEqual(["city", "prefs", "top"]);
+  });
+
   it("reads no data from the rows a mark is given", () => {
     const data = { a: { query: "SELECT 1" } };
     expect(usedData(data, [{ map: [{ mark: "arrow", data: [{ from: "a", to: "b" }] }] }])).toEqual({});
