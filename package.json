@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/queria-io/queria-js.git"
+    "url": "git+https://github.com/queria-io/viz.git"
   },
   "files": [
     "dist",
