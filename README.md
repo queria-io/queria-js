@@ -1,4 +1,4 @@
-# queria
+# @queria-io/viz
 
 Query and visualize [Queria](https://queria.io/) open data in the browser. SQL runs in DuckDB WASM, charts and maps are drawn with Mosaic, and the sources and licenses of the datasets are shown under each chart.
 
@@ -13,7 +13,7 @@ Declare every dataset the SQL reads by its fully qualified name (`handle/name`).
 `renderDoc` draws a document whose charts, maps, inputs and tables are [Mosaic](https://idl.uw.edu/mosaic/) specs. The document's `data` become tables in DuckDB once, and its `params` (Mosaic's Params and Selections) are shared by every block, so a selection in one block filters the others. The blocks are drawn one at a time, each once the data it reads are tables, so a block that reads small data shows before a block that reads large data; the blocks of a tab are drawn when the tab is first shown. A Selection can start with a value, so a highlight shows some rows before anything is clicked: `{"select": "single", "value": {"pref": ["東京都"]}}` (the values of each column, row by row).
 
 ```ts
-import { connect, renderDoc } from "queria";
+import { connect, renderDoc } from "@queria-io/viz";
 
 await renderDoc(el, {
   layout: "flow",
@@ -57,17 +57,17 @@ await renderDoc(el, {
 Load the elements from jsDelivr. MapLibre and DuckDB WASM are loaded from the same CDN when a map or a query first needs them, so a single HTML file is enough.
 
 ```html
-<script type="module" src="https://cdn.jsdelivr.net/npm/queria@0.25/elements/define/+esm"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@queria-io/viz@0.32/elements/define/+esm"></script>
 
 <queria-doc datasets="queria/e_stat" src="doc.json"></queria-doc>
 ```
 
-`src` loads the document from a URL; `doc` takes it as JSON instead. `cooperative-gestures` keeps the wheel and one finger for scrolling the page over its maps, for maps inside a feed or a chat. In a module script, import the functions from `https://cdn.jsdelivr.net/npm/queria@0.25/+esm`.
+`src` loads the document from a URL; `doc` takes it as JSON instead. `cooperative-gestures` keeps the wheel and one finger for scrolling the page over its maps, for maps inside a feed or a chat. In a module script, import the functions from `https://cdn.jsdelivr.net/npm/@queria-io/viz@0.32/+esm`.
 
 ## HTML with a bundler
 
 ```html
-<script type="module">import "queria/elements/define";</script>
+<script type="module">import "@queria-io/viz/elements/define";</script>
 
 <queria-doc datasets="queria/e_stat" src="doc.json"></queria-doc>
 ```
@@ -75,7 +75,7 @@ Load the elements from jsDelivr. MapLibre and DuckDB WASM are loaded from the sa
 ## React
 
 ```tsx
-import { Doc, QueriaProvider } from "queria/react";
+import { Doc, QueriaProvider } from "@queria-io/viz/react";
 
 <QueriaProvider datasets={["queria/e_stat"]}>
   <Doc doc={doc} />
@@ -85,7 +85,7 @@ import { Doc, QueriaProvider } from "queria/react";
 ## JavaScript
 
 ```ts
-import { connect, renderDoc } from "queria";
+import { connect, renderDoc } from "@queria-io/viz";
 
 const q = connect({ datasets: ["queria/e_stat"] });
 await renderDoc(el, doc, { connection: q });
